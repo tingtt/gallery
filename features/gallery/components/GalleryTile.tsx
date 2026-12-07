@@ -72,7 +72,7 @@ export default function GalleryTile({
         </>
       ) : (
         // One button for the whole tile, so that a click toggles it once
-        // wherever it lands; the checkbox only shows the state.
+        // wherever it lands; the checkbox mark inside only shows the state.
         <button
           type="button"
           aria-pressed={mode.selected}
@@ -95,12 +95,11 @@ export default function GalleryTile({
               mode.selected && "bg-primary/25"
             )}
           />
-          <input
-            type="checkbox"
+          {/* daisyUI draws the checked mark from aria-checked; the state
+              itself is announced by aria-pressed of the button. */}
+          <span
             aria-hidden
-            tabIndex={-1}
-            readOnly
-            checked={mode.selected}
+            aria-checked={mode.selected}
             className={clsx(
               ["pointer-events-none", "absolute", "left-2", "top-2"],
               ["checkbox", "checkbox-primary", "bg-base-100/80"]

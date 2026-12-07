@@ -94,11 +94,13 @@ export default function SelectionToolbar(): JSX.Element {
         role="toolbar"
         aria-label="Selection"
         className={clsx(
-          ["flex", "min-w-0", "grow", "items-center", "justify-end", "gap-1"],
+          ["flex", "min-w-0", "grow", "items-center", "gap-1"],
           "overflow-x-auto"
         )}
       >
-        <button className={STYLE_ACTION_BTN} onClick={selectAll}>
+        {/* Pushed to the end by its auto margin rather than justify-end, which
+            would overflow past the start and leave it out of scroll reach. */}
+        <button className={clsx(STYLE_ACTION_BTN, "ms-auto")} onClick={selectAll}>
           All
         </button>
         <button
