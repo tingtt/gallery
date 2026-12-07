@@ -4,12 +4,24 @@ import imageSize from "image-size";
 import env from "@/constants/env";
 import type { Image } from "@/features/gallery/model/image";
 
-const CONTENT_TYPES: Readonly<Record<string, string>> = {
+type ContentTypes = Readonly<Record<string, string>>;
+
+/** Formats of the images listed in the gallery and annotated with metadata. */
+const GALLERY_CONTENT_TYPES: ContentTypes = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".png": "image/png",
   ".webp": "image/webp",
   ".mp4": "video/mp4",
+};
+
+/**
+ * Formats of the image files that can be read and deleted by filename. GIF
+ * can be uploaded but is not listed in the gallery.
+ */
+const STORED_CONTENT_TYPES: ContentTypes = {
+  ...GALLERY_CONTENT_TYPES,
+  ".gif": "image/gif",
 };
 
 export interface ImageContent {
@@ -26,6 +38,9 @@ interface Size {
  * The image files of the gallery: the regular files with a supported
  * extension directly inside `directory`. Directories, symbolic links and
  * anything a filename could name elsewhere are treated as missing images.
+ *
+ * GIF files are images only to `read()` and `delete()`, which operate on a
+ * known filename; the gallery does not list or annotate them.
  *
  * Modification times and sizes are cached per filename until the image is
  * deleted through this store.
@@ -58,7 +73,7 @@ export class ImageStore {
 
   /** Returns `undefined` when the image does not exist. */
   read(filename: string): ImageContent | undefined {
-    const filePath = this.pathOf(filename);
+    const filePath = this.pathOf(filename, STORED_CONTENT_TYPES);
     if (filePath === undefined) {
       return undefined;
     }
@@ -82,7 +97,7 @@ export class ImageStore {
       }
       return {
         content: fs.readFileSync(fd),
-        contentType: CONTENT_TYPES[path.extname(filename)],
+        contentType: STORED_CONTENT_TYPES[path.extname(filename)],
       };
     } finally {
       fs.closeSync(fd);
@@ -91,7 +106,7 @@ export class ImageStore {
 
   /** Throws when the image exists but could not be deleted. */
   delete(filename: string): "deleted" | "not-found" {
-    const filePath = this.pathOf(filename);
+    const filePath = this.pathOf(filename, STORED_CONTENT_TYPES);
     if (filePath === undefined) {
       return "not-found";
     }
@@ -114,12 +129,15 @@ export class ImageStore {
     }
   }
 
-  private pathOf(filename: string): string | undefined {
+  private pathOf(
+    filename: string,
+    contentTypes: ContentTypes = GALLERY_CONTENT_TYPES
+  ): string | undefined {
     const isPlainName =
       filename === path.basename(filename) &&
       !filename.includes("\\") &&
       !filename.includes("\0");
-    if (!isPlainName || !(path.extname(filename) in CONTENT_TYPES)) {
+    if (!isPlainName || !(path.extname(filename) in contentTypes)) {
       return undefined;
     }
     return path.join(this.directory, filename);

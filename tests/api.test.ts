@@ -88,6 +88,8 @@ beforeEach(() => {
   addImage("new.png", 3_000);
   addImage("video.mp4", 2_000);
   fs.writeFileSync(path.join(picturesDir, "ignored.txt"), "");
+  // Uploadable, served and deletable, but not listed in the gallery.
+  fs.writeFileSync(path.join(picturesDir, "anim.gif"), "GIF89a");
   fs.writeFileSync(path.join(baseDir, "secret.png"), PNG);
   // Entries with an image extension that are not images.
   fs.mkdirSync(path.join(picturesDir, "dir.png"));
@@ -146,6 +148,15 @@ describe("GET /api/images/[filename]", () => {
     expect(res.headers.get("Cache-Control")).toBe("private, max-age=300");
   });
 
+  test("serves a GIF file, which the gallery does not list", async () => {
+    const res = await image.GET(request("/api/images/anim.gif", "GET"), {
+      params: { filename: "anim.gif" },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("image/gif");
+    expect(await res.text()).toBe("GIF89a");
+  });
+
   test.each([["../secret.png"], ["link.png"], ["dir.png"]])(
     "does not serve %s, which is not a file in the pictures directory",
     async (filename) => {
@@ -195,7 +206,14 @@ describe("PATCH /api/images/metadata", () => {
     expect(typeof (await res.json()).error).toBe("string");
   });
 
-  test.each([["missing.png"], ["../secret.png"], ["ignored.txt"], ["dir.png"], ["link.png"]])(
+  test.each([
+    ["missing.png"],
+    ["../secret.png"],
+    ["ignored.txt"],
+    ["dir.png"],
+    ["link.png"],
+    ["anim.gif"],
+  ])(
     "rejects the whole update when %s is not an image",
     async (missing) => {
       await patchMetadata({ filenames: ["old.png"], tags: { add: ["Before"] } });
@@ -326,6 +344,11 @@ describe("DELETE /api/images/[filename]", () => {
     expect(res.status).toBe(404);
     expect(fs.existsSync(path.join(baseDir, "secret.png"))).toBe(true);
     expect(metadataRows().images).toHaveLength(1);
+  });
+
+  test("deletes a GIF file", async () => {
+    expect((await deleteImage("anim.gif")).status).toBe(200);
+    expect(fs.existsSync(path.join(picturesDir, "anim.gif"))).toBe(false);
   });
 
   test.each([["link.png"], ["dir.png"]])("does not delete %s, which is not an image", async (filename) => {
