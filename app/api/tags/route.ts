@@ -11,8 +11,8 @@ export const dynamic = "force-dynamic";
  * Renames or deletes a tag on every image in the gallery, atomically.
  *
  * Responds with the resulting metadata of the images that had the tag.
- * Metadata of images no longer in the gallery is discarded first, so that it
- * cannot cause a rename conflict.
+ * Metadata of images no longer in the gallery neither causes a rename
+ * conflict nor survives a successful change.
  */
 export async function PATCH(request: NextRequest) {
   const body = await request.json().catch(() => undefined);
@@ -24,12 +24,11 @@ export async function PATCH(request: NextRequest) {
   try {
     return runGalleryMutation(() => {
       const metadata = galleryMetadataStore();
-      metadata.discardAllExcept(galleryImageStore().filenames());
-
+      const gallery = galleryImageStore().filenames();
       if (patch.operation === "delete") {
-        return resultResponse(metadata.deleteTag(patch.tag));
+        return resultResponse(metadata.deleteTag(patch.tag, gallery));
       }
-      const rename = metadata.renameTag(patch.from, patch.to);
+      const rename = metadata.renameTag(patch.from, patch.to, gallery);
       if (rename.status === "conflict") {
         return errorResponse(409, `Tag already exists: ${patch.to}`);
       }

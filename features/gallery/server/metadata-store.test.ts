@@ -129,14 +129,20 @@ describe("update", () => {
 });
 
 describe("tags", () => {
+  const gallery = ["a.jpg", "b.jpg", "c.jpg"];
+
   beforeEach(() => {
     store.update(["a.jpg", "b.jpg"], { tags: { add: ["Old", "Other"] } });
     store.update(["a.jpg"], { favorite: true });
     store.update(["c.jpg"], { tags: { add: ["Taken"] } });
   });
 
+  /** Leaves metadata of an image that is no longer in the gallery. */
+  const leaveResidual = (tags: string[]) =>
+    store.update(["gone.jpg"], { tags: { add: tags }, favorite: true });
+
   test("renames a tag on every image, keeping other metadata", () => {
-    expect(store.renameTag("Old", "New")).toEqual({
+    expect(store.renameTag("Old", "New", gallery)).toEqual({
       status: "renamed",
       result: {
         updated: [
@@ -148,45 +154,73 @@ describe("tags", () => {
     expect(metadata("c.jpg")).toEqual({ tags: ["Taken"], favorite: false });
   });
 
-  test("refuses to merge into an existing tag", () => {
-    expect(store.renameTag("Old", "Taken")).toEqual({ status: "conflict" });
+  test("refuses to merge into an existing tag, changing nothing", () => {
+    leaveResidual(["Old"]);
+    const before = { tags: rowCount("image_tags"), images: rowCount("image_metadata") };
+    expect(store.renameTag("Old", "Taken", gallery)).toEqual({ status: "conflict" });
     expect(metadata("a.jpg")).toEqual({ tags: ["Old", "Other"], favorite: true });
+    expect(metadata("gone.jpg")).toEqual({ tags: ["Old"], favorite: true });
+    expect({ tags: rowCount("image_tags"), images: rowCount("image_metadata") }).toEqual(before);
   });
 
   test("treats renaming to the same name and renaming a missing tag as no change", () => {
-    const same = store.renameTag("Old", "Old");
+    const same = store.renameTag("Old", "Old", gallery);
     expect(same.status === "renamed" && same.result.updated.map((u) => u.filename)).toEqual([
       "a.jpg",
       "b.jpg",
     ]);
-    expect(store.renameTag("Missing", "Taken")).toEqual({
+    expect(store.renameTag("Missing", "Taken", gallery)).toEqual({
       status: "renamed",
       result: { updated: [] },
     });
   });
 
-  test("rolls back a rename that fails midway", () => {
+  test("rolls back a rename that fails midway, including the discard", () => {
+    leaveResidual(["Gone"]);
     sql(`CREATE TRIGGER fail_on_b BEFORE UPDATE ON image_tags
          WHEN OLD.filename = 'b.jpg' BEGIN SELECT RAISE(ABORT, 'injected'); END`);
-    expect(() => store.renameTag("Old", "New")).toThrow("injected");
+    expect(() => store.renameTag("Old", "New", gallery)).toThrow("injected");
     expect(metadata("a.jpg")).toEqual({ tags: ["Old", "Other"], favorite: true });
+    expect(metadata("gone.jpg")).toEqual({ tags: ["Gone"], favorite: true });
   });
 
   test("deletes a tag on every image, idempotently", () => {
-    expect(store.deleteTag("Old").updated).toEqual([
+    expect(store.deleteTag("Old", gallery).updated).toEqual([
       { filename: "a.jpg", metadata: { tags: ["Other"], favorite: true } },
       { filename: "b.jpg", metadata: { tags: ["Other"], favorite: false } },
     ]);
-    expect(store.deleteTag("Old")).toEqual({ updated: [] });
+    expect(store.deleteTag("Old", gallery)).toEqual({ updated: [] });
   });
 
-  test("discarded metadata no longer affects tags", () => {
-    store.discardAllExcept(["a.jpg", "b.jpg"]);
-    expect(metadata("c.jpg")).toEqual({ tags: [], favorite: false });
-    expect(store.renameTag("Old", "Taken").status).toBe("renamed");
+  test("rolls back a deletion that fails midway, including the discard", () => {
+    leaveResidual(["Gone"]);
+    sql(`CREATE TRIGGER fail_on_b BEFORE DELETE ON image_tags
+         WHEN OLD.filename = 'b.jpg' BEGIN SELECT RAISE(ABORT, 'injected'); END`);
+    expect(() => store.deleteTag("Old", gallery)).toThrow("injected");
+    expect(metadata("a.jpg")).toEqual({ tags: ["Old", "Other"], favorite: true });
+    expect(metadata("gone.jpg")).toEqual({ tags: ["Gone"], favorite: true });
+  });
 
+  test("metadata outside the gallery neither conflicts nor survives a tag change", () => {
+    leaveResidual(["New"]);
+    const renamed = store.renameTag("Old", "New", gallery);
+    expect(renamed.status === "renamed" && renamed.result.updated.map((u) => u.filename)).toEqual([
+      "a.jpg",
+      "b.jpg",
+    ]);
+    expect(metadata("gone.jpg")).toEqual({ tags: [], favorite: false });
+
+    leaveResidual(["Other"]);
+    expect(store.deleteTag("Other", gallery).updated.map((u) => u.filename)).toEqual([
+      "a.jpg",
+      "b.jpg",
+    ]);
+    expect(metadata("gone.jpg")).toEqual({ tags: [], favorite: false });
+  });
+
+  test("discards the metadata of one image", () => {
     store.discard("a.jpg");
     expect(metadata("a.jpg")).toEqual({ tags: [], favorite: false });
-    expect(rowCount("image_tags")).toBe(2);
+    expect(rowCount("image_tags")).toBe(3);
   });
 });

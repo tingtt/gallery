@@ -241,17 +241,37 @@ describe("PATCH /api/tags", () => {
     });
   });
 
-  test("rejects renaming onto an existing tag with 409", async () => {
+  /** Leaves metadata of an image that is no longer in the gallery. */
+  const leaveResidual = async (tags: string[]) => {
+    addImage("gone.png", 4_000);
+    await patchMetadata({ filenames: ["gone.png"], tags: { add: tags } });
+    fs.rmSync(path.join(picturesDir, "gone.png"));
+  };
+
+  test("rejects renaming onto an existing tag with 409, changing nothing", async () => {
+    await leaveResidual(["Old"]);
     const before = metadataRows();
     const res = await patchTags({ operation: "rename", from: "Old", to: "Taken" });
     expect(res.status).toBe(409);
     expect(metadataRows()).toEqual(before);
   });
 
-  test("ignores metadata left by images no longer in the gallery", async () => {
+  test("rolls back a tag change that fails midway, including the discard", async () => {
+    await leaveResidual(["Gone"]);
+    const before = metadataRows();
+    sql(`CREATE TRIGGER fail_on_new BEFORE UPDATE ON image_tags
+         WHEN OLD.filename = 'new.png' BEGIN SELECT RAISE(ABORT, 'injected'); END`);
+    const res = await patchTags({ operation: "rename", from: "Old", to: "New" });
+    expect(res.status).toBe(500);
+    expect(metadataRows()).toEqual(before);
+  });
+
+  test("ignores metadata left by images no longer in the gallery, and discards it", async () => {
+    await leaveResidual(["New"]);
     fs.rmSync(path.join(picturesDir, "video.mp4"));
     const res = await patchTags({ operation: "rename", from: "Old", to: "Taken" });
     expect(res.status).toBe(200);
+    expect(metadataRows().images.map((row) => row.filename)).toEqual(["new.png", "old.png"]);
   });
 
   test("deletes a tag across the gallery, idempotently", async () => {

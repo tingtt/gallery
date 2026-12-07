@@ -87,22 +87,39 @@ export class MetadataStore {
     });
   }
 
-  renameTag(from: string, to: string): TagRename {
+  /**
+   * Renames a tag on every image in `gallery`, the filenames of the images in
+   * the gallery.
+   *
+   * Metadata of other images is discarded in the same transaction, unless
+   * the rename conflicts: then nothing changes.
+   */
+  renameTag(from: string, to: string, gallery: readonly string[]): TagRename {
     return this.transaction((db) => {
-      const filenames = filenamesTagged(db, from);
-      if (from !== to && filenames.length > 0) {
-        if (filenamesTagged(db, to).length > 0) {
-          return { status: "conflict" };
-        }
+      const filenames = filenamesTagged(db, from, gallery);
+      if (
+        from !== to &&
+        filenames.length > 0 &&
+        filenamesTagged(db, to, gallery).length > 0
+      ) {
+        return { status: "conflict" };
+      }
+      discardAllExcept(db, gallery);
+      if (from !== to) {
         db.prepare("UPDATE image_tags SET tag = ? WHERE tag = ?").run(to, from);
       }
       return { status: "renamed", result: updateResult(db, filenames) };
     });
   }
 
-  deleteTag(tag: string): MetadataUpdateResult {
+  /**
+   * Deletes a tag from every image in `gallery`, the filenames of the images
+   * in the gallery, and discards the metadata of other images atomically.
+   */
+  deleteTag(tag: string, gallery: readonly string[]): MetadataUpdateResult {
     return this.transaction((db) => {
-      const filenames = filenamesTagged(db, tag);
+      const filenames = filenamesTagged(db, tag, gallery);
+      discardAllExcept(db, gallery);
       db.prepare("DELETE FROM image_tags WHERE tag = ?").run(tag);
       return updateResult(db, filenames);
     });
@@ -113,15 +130,6 @@ export class MetadataStore {
     this.database()
       .prepare("DELETE FROM image_metadata WHERE filename = ?")
       .run(filename);
-  }
-
-  /** Discards the metadata of every image except `filenames`. */
-  discardAllExcept(filenames: readonly string[]): void {
-    this.database()
-      .prepare(
-        "DELETE FROM image_metadata WHERE filename NOT IN (SELECT value FROM json_each(?))"
-      )
-      .run(JSON.stringify(filenames));
   }
 
   close(): void {
@@ -213,11 +221,24 @@ function pragma(db: DatabaseSync, name: string): unknown {
   return row?.[name];
 }
 
-function filenamesTagged(db: DatabaseSync, tag: string): string[] {
+/** The filenames among `filenames` whose image has `tag`. */
+function filenamesTagged(
+  db: DatabaseSync,
+  tag: string,
+  filenames: readonly string[]
+): string[] {
   return db
-    .prepare("SELECT filename FROM image_tags WHERE tag = ? ORDER BY filename")
-    .all(tag)
+    .prepare(
+      "SELECT filename FROM image_tags WHERE tag = ? AND filename IN (SELECT value FROM json_each(?)) ORDER BY filename"
+    )
+    .all(tag, JSON.stringify(filenames))
     .map((row) => row.filename as string);
+}
+
+function discardAllExcept(db: DatabaseSync, filenames: readonly string[]): void {
+  db.prepare(
+    "DELETE FROM image_metadata WHERE filename NOT IN (SELECT value FROM json_each(?))"
+  ).run(JSON.stringify(filenames));
 }
 
 function updateResult(
