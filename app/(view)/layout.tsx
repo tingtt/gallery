@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import Link from "next/link";
-import GalleryProvider from "./_components/GalleryProvider";
+import GalleryProvider from "@/features/gallery/client/providers/GalleryProvider";
+import UnconfirmedGalleryAlert from "@/features/gallery/components/UnconfirmedGalleryAlert";
 
 export default function Layout({
   children,
@@ -18,6 +19,7 @@ export default function Layout({
       >
         ↑
       </Link>
+      <UnconfirmedGalleryAlert />
       <>{children}</>
     </GalleryProvider>
   );
