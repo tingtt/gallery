@@ -5,9 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { NextRequest } from "next/server";
 
-// The persistent directory is resolved on first use by the routes.
 const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "gallery-api-"));
-process.env.PERSISTENT_DATA_BASEDIR = baseDir;
 const picturesDir = path.join(baseDir, "Pictures");
 const dbPath = path.join(baseDir, "metadata.sqlite3");
 
@@ -68,14 +66,24 @@ const deleteImage = (filename: string) =>
   image.DELETE(request(`/api/images/${filename}`, "DELETE"), { params: { filename } });
 const list = async () => (await images.GET()).json();
 
-beforeEach(() => {
-  fs.rmSync(baseDir, { recursive: true, force: true });
-  fs.mkdirSync(picturesDir, { recursive: true });
-  // Reset the shared stores so that each test starts from an empty gallery.
+/**
+ * The shared stores resolve the persistent directory when they are created.
+ * Dropping them, whoever created them, makes the routes resolve `baseDir` and
+ * nothing else on their next use.
+ */
+const resetSharedStores = () => {
   const shared = globalThis as Record<symbol, { close?: () => void } | undefined>;
   shared[Symbol.for("tingtt.gallery.metadata-store")]?.close?.();
   delete shared[Symbol.for("tingtt.gallery.metadata-store")];
   delete shared[Symbol.for("tingtt.gallery.image-store")];
+};
+const originalBaseDir = process.env.PERSISTENT_DATA_BASEDIR;
+
+beforeEach(() => {
+  process.env.PERSISTENT_DATA_BASEDIR = baseDir;
+  resetSharedStores();
+  fs.rmSync(baseDir, { recursive: true, force: true });
+  fs.mkdirSync(picturesDir, { recursive: true });
   addImage("old.png", 1_000);
   addImage("new.png", 3_000);
   addImage("video.mp4", 2_000);
@@ -83,7 +91,15 @@ beforeEach(() => {
   fs.writeFileSync(path.join(baseDir, "secret.png"), PNG);
 });
 
-afterAll(() => fs.rmSync(baseDir, { recursive: true, force: true }));
+afterAll(() => {
+  resetSharedStores();
+  if (originalBaseDir === undefined) {
+    delete process.env.PERSISTENT_DATA_BASEDIR;
+  } else {
+    process.env.PERSISTENT_DATA_BASEDIR = originalBaseDir;
+  }
+  fs.rmSync(baseDir, { recursive: true, force: true });
+});
 
 describe("GET /api/images", () => {
   test("lists images newest first with default metadata, uncached", async () => {
