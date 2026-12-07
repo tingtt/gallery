@@ -115,6 +115,38 @@ describe("updateMetadata", () => {
   });
 });
 
+/** The answer the request ends with after being redirected. */
+const redirected = (res: Response): Response => {
+  Object.defineProperty(res, "redirected", { value: true });
+  return res;
+};
+
+describe("redirected answers", () => {
+  test("have an unknown outcome even when they look like an API answer", async () => {
+    respond(() => redirected(new Response(null, { status: 200 })));
+    expect(await outcomeOf(deleteImage("a.jpg"))).toBe("unknown");
+
+    respond(() => redirected(Response.json({ metadataCleanup: "pending" })));
+    expect(await outcomeOf(deleteImage("a.jpg"))).toBe("unknown");
+
+    respond(() =>
+      redirected(Response.json({ error: "Not found" }, { status: 404 }))
+    );
+    expect(await outcomeOf(deleteImage("a.jpg"))).toBe("unknown");
+
+    const metadata = { tags: [], favorite: true };
+    respond(() =>
+      redirected(Response.json({ updated: [{ filename: "a.jpg", metadata }] }))
+    );
+    expect(await outcomeOf(updateMetadata(["a.jpg"], { favorite: true }))).toBe(
+      "unknown"
+    );
+
+    respond(() => redirected(Response.json([])));
+    expect(await outcomeOf(fetchImages())).toBe("unknown");
+  });
+});
+
 describe("deleteImage", () => {
   test("resolves when metadata cleanup is pending", async () => {
     const fn = respond(() => Response.json({ metadataCleanup: "pending" }));

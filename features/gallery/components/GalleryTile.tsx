@@ -1,11 +1,9 @@
 "use client";
 
-import { useState } from "react";
 import clsx from "clsx";
 import Link from "next/link";
 import type { GalleryImage } from "../model/image";
 import FavoriteButton from "./FavoriteButton";
-import TagEditDialog from "./TagEditDialog";
 
 const VISIBLE_TAGS = 3;
 
@@ -19,25 +17,30 @@ const STYLE_OVERLAY_BUTTON = clsx(
  * controls to edit it.
  *
  * The controls are siblings of the link, so using them never opens the image.
+ * The tile is scrolled to below the sticky header of the list.
  */
 export default function GalleryTile({
   image,
+  href,
+  onEditTags,
 }: {
   image: GalleryImage;
+  /** The detail page of the image. */
+  href: string;
+  onEditTags(): void;
 }): JSX.Element {
-  const [editingTags, setEditingTags] = useState(false);
   const { tags } = image.metadata;
 
   return (
     <div
       id={image.filename}
-      className={clsx("group", "relative", "h-[320px]", "w-[320px]")}
+      className={clsx("group", "relative", "h-[320px]", "w-[320px]", "scroll-mt-14")}
     >
-      <Link href={`/view/${image.filename}`} prefetch={false}>
+      <Link href={href} prefetch={false}>
         <img
           className={clsx("object-cover", "h-[320px]", "w-[320px]")}
           alt={image.filename}
-          src={`/api/images/${image.filename}`}
+          src={`/api/images/${encodeURIComponent(image.filename)}`}
           width={image.width ?? 320}
           height={image.height ?? 320}
           loading="lazy"
@@ -87,16 +90,10 @@ export default function GalleryTile({
           ["opacity-0", "group-hover:opacity-100", "focus-visible:opacity-100"],
           "[@media(hover:none)]:opacity-100"
         )}
-        onClick={() => setEditingTags(true)}
+        onClick={onEditTags}
       >
         #
       </button>
-      {editingTags && (
-        <TagEditDialog
-          filenames={[image.filename]}
-          onClose={() => setEditingTags(false)}
-        />
-      )}
     </div>
   );
 }

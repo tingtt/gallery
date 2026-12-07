@@ -94,6 +94,11 @@ async function send(url: string, init: RequestInit): Promise<Response> {
   } catch {
     throw new GalleryApiError("Could not reach the server", "unknown");
   }
+  // The gallery API never redirects; a redirected answer came from something
+  // else (e.g. a sign-in page), whatever its status or body.
+  if (res.redirected) {
+    throw unexpectedResponse();
+  }
   if (res.ok) {
     return res;
   }
