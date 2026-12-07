@@ -1,6 +1,14 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { GalleryImage } from "@/features/gallery/model/image";
 import {
@@ -12,8 +20,9 @@ import {
 } from "@/features/gallery/model/filter";
 import * as url from "../filter-url";
 import {
-  requestFilter,
+  replaceFilter,
   standingRequest,
+  type BrowsingLocation,
   type FilterRequest,
 } from "../filter-request";
 import { useGalleryData } from "./GalleryDataProvider";
@@ -40,6 +49,11 @@ export interface GalleryBrowsingContextValue {
    * that a change made before an earlier one reaches the URL builds on it.
    * Once the URL shows anything but the way to that filter, the request is
    * over and later changes build on the URL again.
+   *
+   * It always works on the page browsed when it is called, not when it was
+   * obtained, so it may be called after awaiting something. It changes
+   * nothing when `update` leaves the filter as it is, or once browsing has
+   * ended (the provider is unmounted).
    */
   updateFilter(update: (filter: GalleryFilter) => GalleryFilter): void;
   /**
@@ -105,10 +119,44 @@ export default function GalleryBrowsingProvider({
   if (standing !== request) {
     setRequest(standing);
   }
+  // What `updateFilter` builds on, whenever it is called: the location and
+  // request last committed, or nothing once browsing has ended.
+  const browsing = useRef<{
+    location: BrowsingLocation;
+    request: FilterRequest | undefined;
+  }>();
+  useEffect(() => {
+    browsing.current = { location, request: standing };
+    return () => {
+      browsing.current = undefined;
+    };
+  }, [location, standing]);
+  const updateFilter = useCallback(
+    (update: (filter: GalleryFilter) => GalleryFilter) => {
+      if (browsing.current === undefined) {
+        return;
+      }
+      const { location, request } = browsing.current;
+      const replacement = replaceFilter(request, location, update);
+      if (replacement === undefined) {
+        return;
+      }
+      browsing.current = { location, request: replacement.request };
+      setRequest(replacement.request);
+      router.replace(replacement.href, { scroll: false });
+    },
+    [router]
+  );
+
   // Back or forward may land on a URL the request would stand at; it is the
   // browser's choice, not the request's.
   useEffect(() => {
-    const forget = () => setRequest(undefined);
+    const forget = () => {
+      setRequest(undefined);
+      if (browsing.current !== undefined) {
+        browsing.current = { ...browsing.current, request: undefined };
+      }
+    };
     window.addEventListener("popstate", forget);
     return () => window.removeEventListener("popstate", forget);
   }, []);
@@ -119,15 +167,7 @@ export default function GalleryBrowsingProvider({
     return {
       filter,
       filteredImages,
-      updateFilter: (update) => {
-        const next = requestFilter(standing, location, update);
-        setRequest(next);
-        const nextQuery = url.serializeFilter(next.filter);
-        router.replace(
-          nextQuery == "" ? pathname : `${pathname}?${nextQuery}`,
-          { scroll: false }
-        );
-      },
+      updateFilter,
       isFilterPending: standing !== undefined,
       getAdjacentImages: (filename) =>
         findAdjacentImages(all, filter, filename),
@@ -135,7 +175,7 @@ export default function GalleryBrowsingProvider({
       galleryHref: (anchor) => url.galleryHref(browsed, anchor),
       imageHref: (filename) => url.imageHref(browsed, filename),
     };
-  }, [images, filter, filteredImages, standing, location, pathname, router]);
+  }, [images, filter, filteredImages, standing, updateFilter]);
 
   return (
     <GalleryBrowsingContext.Provider value={value}>

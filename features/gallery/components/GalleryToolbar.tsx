@@ -8,21 +8,23 @@ import { useGalleryData } from "../client/providers/GalleryDataProvider";
 import { useGalleryBrowsing } from "../client/providers/GalleryBrowsingProvider";
 import { useGallerySelection } from "../client/providers/GallerySelectionProvider";
 import SelectionToolbar from "./SelectionToolbar";
+import TagManageDialog from "./TagManageDialog";
 
 /**
  * The header of the list: chooses which images are browsed and tells how many
  * of them are shown. It stays at the top of the screen while scrolling, over
  * the images, which show through it.
  *
- * Browsing, it only changes the filter (the URL); it never changes the
- * images. Selecting, it offers the selection and its editing instead, and
- * the filter cannot be changed.
+ * Browsing, it changes the filter (the URL) and opens the management of the
+ * tags of the whole gallery. Selecting, it offers the selection and its
+ * editing instead, and neither the filter nor the tags can be managed.
  */
 export default function GalleryToolbar(): JSX.Element {
   const { state } = useGalleryData();
   const { filter, filteredImages, updateFilter } = useGalleryBrowsing();
   const selection = useGallerySelection();
   const images = state.status == "ready" ? state.images : undefined;
+  const [managingTags, setManagingTags] = useState(false);
 
   const toggleTag = (tag: string) =>
     updateFilter((f) => ({
@@ -59,7 +61,11 @@ export default function GalleryToolbar(): JSX.Element {
             onToggleUntagged={() =>
               updateFilter((f) => ({ ...f, includeUntagged: !f.includeUntagged }))
             }
+            onManageTags={() => setManagingTags(true)}
           />
+          {managingTags && (
+            <TagManageDialog onClose={() => setManagingTags(false)} />
+          )}
           <button
             aria-pressed={filter.favoriteOnly}
             className={clsx(
@@ -181,12 +187,14 @@ function TagFilterMenu({
   onToggleTag,
   onChangeTagMatch,
   onToggleUntagged,
+  onManageTags,
 }: {
   tags: readonly string[];
   filter: GalleryFilter;
   onToggleTag(tag: string): void;
   onChangeTagMatch(tagMatch: GalleryFilter["tagMatch"]): void;
   onToggleUntagged(): void;
+  onManageTags(): void;
 }): JSX.Element {
   const [query, setQuery] = useState("");
   const shown = useMemo(() => {
@@ -281,6 +289,17 @@ function TagFilterMenu({
             ))}
           </ul>
         )}
+        <div className={clsx("divider", "my-0")} />
+        <button
+          className={clsx("btn", "btn-ghost", "btn-sm", "justify-start")}
+          onClick={(e) => {
+            // Closes the menu, which stays open while focus is within it.
+            e.currentTarget.blur();
+            onManageTags();
+          }}
+        >
+          Manage tags
+        </button>
       </div>
     </div>
   );

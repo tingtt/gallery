@@ -1,4 +1,5 @@
 import {
+  accountsForTagPatch,
   withUpdatedMetadata,
   type GalleryImage,
 } from "@/features/gallery/model/image";
@@ -6,6 +7,7 @@ import type {
   ImageMetadataUpdate,
   MetadataChange,
 } from "@/features/gallery/model/metadata";
+import type { TagPatch } from "@/features/gallery/model/tag";
 import { GalleryApiError } from "../api";
 
 /**
@@ -51,6 +53,7 @@ export interface GalleryDataApi {
     change: MetadataChange
   ): Promise<ImageMetadataUpdate[]>;
   deleteImage(filename: string): Promise<void>;
+  patchTags(patch: TagPatch): Promise<ImageMetadataUpdate[]>;
 }
 
 /**
@@ -121,6 +124,31 @@ export class GalleryData {
       (images) => images.filter((image) => image.filename != filename)
     );
 
+  /**
+   * Renames a tag on every image of the gallery on the server. Rejects when
+   * the new name is already a tag there.
+   */
+  renameTag = (from: string, to: string): Promise<void> =>
+    this.patchTags({ operation: "rename", from, to });
+
+  /** Takes a tag off every image of the gallery on the server. */
+  deleteTag = (tag: string): Promise<void> =>
+    this.patchTags({ operation: "delete", tag });
+
+  /**
+   * Applies the patch to the whole gallery on the server, whatever images
+   * this client knows. When the answer shows the images out of date, the
+   * patch still resolves as committed, and the gallery is loaded after it.
+   */
+  private patchTags(patch: TagPatch): Promise<void> {
+    return this.change(
+      () => true,
+      () => this.api.patchTags(patch),
+      withUpdatedMetadata,
+      (images, updated) => !accountsForTagPatch(images, patch, updated)
+    );
+  }
+
   /** Fetches the images; resolves whether they are now reflected. */
   private async fetch(): Promise<boolean> {
     try {
@@ -142,12 +170,17 @@ export class GalleryData {
    * Runs `request` when a change is accepted now and `targetsExist` holds,
    * then reflects its result through `reflect`. When it is unknown whether
    * the server committed the change, the gallery is loaded again before the
-   * change rejects.
+   * change rejects. When the result shows the images out of date
+   * (`isOutOfDate`, judged on the images before reflecting it), a load is
+   * requested after the change, which resolves as committed whatever the
+   * load's outcome.
    */
   private change<T>(
     targetsExist: (images: readonly GalleryImage[]) => boolean,
     request: () => Promise<T>,
-    reflect: (images: readonly GalleryImage[], result: T) => GalleryImage[]
+    reflect: (images: readonly GalleryImage[], result: T) => GalleryImage[],
+    isOutOfDate: (images: readonly GalleryImage[], result: T) => boolean = () =>
+      false
   ): Promise<void> {
     const { state, canChange } = this.snapshot;
     if (!canChange || state.status != "ready") {
@@ -185,6 +218,9 @@ export class GalleryData {
         }
         const current = this.snapshot.state;
         if (current.status == "ready") {
+          if (isOutOfDate(current.images, result)) {
+            this.load();
+          }
           this.setState({ ...current, images: reflect(current.images, result) });
         }
       } finally {

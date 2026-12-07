@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { NO_FILTER, type GalleryFilter } from "../model/filter";
+import { withTagPatch } from "../model/filter";
 import {
+  replaceFilter,
   requestFilter,
   standingRequest,
   type BrowsingLocation,
@@ -135,5 +137,61 @@ describe("standingRequest", () => {
     const request = requestFilter(undefined, at("/", NO_FILTER), toggleTag("a"));
     expect(standingRequest(request, at("/view/x.png", NO_FILTER))).toBeUndefined();
     expect(standingRequest(request, at("/", NO_FILTER))).toBe(request);
+  });
+});
+
+describe("replaceFilter", () => {
+  const rename = (from: string, to: string) => (f: GalleryFilter) =>
+    withTagPatch(f, { operation: "rename", from, to });
+
+  test("replaces the URL with the filter after the update, on the same path", () => {
+    const filter = { ...withTags("Nature", "Landscape"), favoriteOnly: true };
+    const replacement = replaceFilter(undefined, at("/", filter), rename("Nature", "Scenery"));
+    expect(replacement?.href).toBe("/?favorite=true&tag=Scenery&tag=Landscape");
+    expect(replacement?.request.filter).toEqual({
+      ...withTags("Scenery", "Landscape"),
+      favoriteOnly: true,
+    });
+  });
+
+  test("replaces nothing when the filter stays as it is", () => {
+    expect(
+      replaceFilter(undefined, at("/", withTags("Landscape")), rename("Nature", "Scenery"))
+    ).toBeUndefined();
+  });
+
+  test("builds on a filter requested meanwhile, not on the URL it started from", () => {
+    // The tag was added to the filter while the rename was running.
+    const pending = requestFilter(undefined, at("/", NO_FILTER), toggleTag("Nature"));
+    const replacement = replaceFilter(pending, at("/", NO_FILTER), rename("Nature", "Scenery"));
+    expect(replacement?.request.filter).toEqual(withTags("Scenery"));
+    expect(replacement?.href).toBe("/?tag=Scenery");
+  });
+
+  test("works on the page browsed when it is applied", () => {
+    // Browsing moved to an image page while the rename was running.
+    const started = requestFilter(undefined, at("/", NO_FILTER), toggleTag("Nature"));
+    const replacement = replaceFilter(
+      started,
+      at("/view/x.png", withTags("Nature")),
+      rename("Nature", "Scenery")
+    );
+    expect(replacement?.href).toBe("/view/x.png?tag=Scenery");
+  });
+
+  test("replaces nothing when the change requested meanwhile already shows it", () => {
+    const pending = requestFilter(undefined, at("/", withTags("Nature")), removeTag("Nature"));
+    expect(
+      replaceFilter(pending, at("/", withTags("Nature")), (f) =>
+        withTagPatch(f, { operation: "delete", tag: "Nature" })
+      )
+    ).toBeUndefined();
+  });
+
+  test("leaves the path alone when no condition remains", () => {
+    const replacement = replaceFilter(undefined, at("/", withTags("Nature")), (f) =>
+      withTagPatch(f, { operation: "delete", tag: "Nature" })
+    );
+    expect(replacement?.href).toBe("/");
   });
 });

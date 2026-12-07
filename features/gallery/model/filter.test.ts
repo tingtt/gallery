@@ -7,6 +7,7 @@ import {
   isFiltering,
   matchesFilter,
   NO_FILTER,
+  withTagPatch,
   type GalleryFilter,
 } from "./filter";
 
@@ -193,5 +194,39 @@ describe("findReturnImage", () => {
       findReturnImage(row, filter({ tags: ["Missing"] }), "a")
     ).toBeUndefined();
     expect(findReturnImage(row, favorites, "zzz")).toBeUndefined();
+  });
+});
+
+describe("withTagPatch", () => {
+  const filter: GalleryFilter = {
+    favoriteOnly: true,
+    tags: ["Nature", "Landscape"],
+    tagMatch: "or",
+    includeUntagged: true,
+  };
+
+  test("renames the tag in place, keeping every other condition", () => {
+    expect(withTagPatch(filter, { operation: "rename", from: "Nature", to: "Scenery" })).toEqual({
+      ...filter,
+      tags: ["Scenery", "Landscape"],
+    });
+  });
+
+  test("names the new tag once when the filter already names it", () => {
+    expect(
+      withTagPatch(filter, { operation: "rename", from: "Nature", to: "Landscape" }).tags
+    ).toEqual(["Landscape"]);
+  });
+
+  test("removes only the deleted tag", () => {
+    expect(withTagPatch(filter, { operation: "delete", tag: "Nature" })).toEqual({
+      ...filter,
+      tags: ["Landscape"],
+    });
+  });
+
+  test("returns the filter itself when it does not name the tag, comparing case", () => {
+    expect(withTagPatch(filter, { operation: "delete", tag: "nature" })).toBe(filter);
+    expect(withTagPatch(filter, { operation: "rename", from: "Sky", to: "Air" })).toBe(filter);
   });
 });

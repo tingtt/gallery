@@ -4,6 +4,7 @@ import type {
   ImageMetadataUpdate,
   MetadataChange,
 } from "../model/metadata";
+import { showsTagPatch, type TagPatch } from "../model/tag";
 
 /**
  * A request to the gallery API that did not succeed.
@@ -56,6 +57,35 @@ export async function updateMetadata(
       Array.isArray(body.updated) &&
       body.updated.every(isImageMetadataUpdate) &&
       namesExactly(body.updated, filenames)
+  );
+  return result.updated;
+}
+
+/**
+ * Renames or deletes a tag on every image in the gallery on the server, which
+ * need not be the images this client knows, and resolves with the resulting
+ * metadata of the images that had the tag (possibly none).
+ *
+ * An answer that names an image twice, or gives metadata that does not show
+ * the patch applied, has an unknown outcome. A rename to a tag that already
+ * exists is rejected.
+ */
+export async function patchTags(
+  patch: TagPatch
+): Promise<ImageMetadataUpdate[]> {
+  const res = await send("/api/tags", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  const result = await readJson(
+    res,
+    (body): body is { updated: ImageMetadataUpdate[] } =>
+      isObject(body) &&
+      Array.isArray(body.updated) &&
+      body.updated.every(isImageMetadataUpdate) &&
+      namesOnce(body.updated) &&
+      body.updated.every((update) => showsTagPatch(update.metadata.tags, patch))
   );
   return result.updated;
 }
@@ -168,11 +198,15 @@ const namesExactly = (
   const requested = new Set(filenames);
   const updated = new Set(updates.map((update) => update.filename));
   return (
-    updated.size == updates.length &&
+    namesOnce(updates) &&
     updated.size == requested.size &&
     Array.from(requested).every((filename) => updated.has(filename))
   );
 };
+
+/** Whether the updates name no image twice. */
+const namesOnce = (updates: readonly ImageMetadataUpdate[]): boolean =>
+  new Set(updates.map((update) => update.filename)).size == updates.length;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);

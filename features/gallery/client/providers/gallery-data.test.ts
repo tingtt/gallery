@@ -19,9 +19,13 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const image = (filename: string, favorite = false): GalleryImage => ({
+const image = (
+  filename: string,
+  favorite = false,
+  tags: string[] = []
+): GalleryImage => ({
   filename,
-  metadata: { tags: [], favorite },
+  metadata: { tags, favorite },
 });
 
 /** An API whose every call waits until the test answers it. */
@@ -29,6 +33,7 @@ function controlledApi() {
   const fetches: ReturnType<typeof deferred<GalleryImage[]>>[] = [];
   const updates: ReturnType<typeof deferred<ImageMetadataUpdate[]>>[] = [];
   const deletes: ReturnType<typeof deferred<void>>[] = [];
+  const tagPatches: ReturnType<typeof deferred<ImageMetadataUpdate[]>>[] = [];
   const api: GalleryDataApi = {
     fetchImages: () => {
       fetches.push(deferred());
@@ -42,8 +47,12 @@ function controlledApi() {
       deletes.push(deferred());
       return deletes.at(-1)!.promise;
     },
+    patchTags: () => {
+      tagPatches.push(deferred());
+      return tagPatches.at(-1)!.promise;
+    },
   };
-  return { api, fetches, updates, deletes };
+  return { api, fetches, updates, deletes, tagPatches };
 }
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -236,5 +245,142 @@ describe("GalleryData", () => {
     await expect(change).rejects.toThrow("Image not found: a.jpg");
     expect(fetches).toHaveLength(1);
     expect(data.getSnapshot().canChange).toBe(true);
+  });
+
+  describe("tag management", () => {
+    const tagged = (filename: string, tags: string[], favorite = false) =>
+      image(filename, favorite, tags);
+
+    test("reflects a rename on the images that had the tag, keeping the rest and the order", async () => {
+      const images = [
+        tagged("c.jpg", ["Nature", "Sky"], true),
+        tagged("b.jpg", ["Sky"]),
+        tagged("a.jpg", ["Nature"]),
+      ];
+      const { data, fetches, tagPatches } = await loaded(images);
+
+      const rename = data.renameTag("Nature", "Scenery");
+      await settled();
+      tagPatches[0].resolve([
+        { filename: "a.jpg", metadata: { tags: ["Scenery"], favorite: false } },
+        { filename: "c.jpg", metadata: { tags: ["Scenery", "Sky"], favorite: true } },
+      ]);
+      await rename;
+
+      const state = data.getSnapshot().state;
+      expect(state).toEqual({
+        status: "ready",
+        images: [
+          tagged("c.jpg", ["Scenery", "Sky"], true),
+          tagged("b.jpg", ["Sky"]),
+          tagged("a.jpg", ["Scenery"]),
+        ],
+        confirmed: true,
+      });
+      if (state.status == "ready") expect(state.images[1]).toBe(images[1]);
+      expect(fetches).toHaveLength(1);
+      expect(data.getSnapshot().canChange).toBe(true);
+    });
+
+    test("reflects a delete answered with no update without reloading", async () => {
+      const { data, fetches, tagPatches } = await loaded([tagged("a.jpg", ["Sky"])]);
+      const deletion = data.deleteTag("Nature");
+      await settled();
+      tagPatches[0].resolve([]);
+      await deletion;
+      expect(fetches).toHaveLength(1);
+      expect(data.getSnapshot().canChange).toBe(true);
+    });
+
+    test("resolves as committed and reloads when the answer shows the images out of date", async () => {
+      const { data, fetches, tagPatches } = await loaded([tagged("a.jpg", ["Nature"])]);
+      const deletion = data.deleteTag("Nature");
+      await settled();
+      tagPatches[0].resolve([
+        { filename: "a.jpg", metadata: { tags: [], favorite: false } },
+        { filename: "new.jpg", metadata: { tags: [], favorite: false } },
+      ]);
+      expect(await outcomeOf(deletion)).toBe("resolved");
+      expect(data.getSnapshot().state).toMatchObject({
+        images: [tagged("a.jpg", [])],
+      });
+      expect(data.getSnapshot().canChange).toBe(false);
+
+      await settled();
+      expect(fetches).toHaveLength(2);
+      // The reload failing does not undo what was committed.
+      fetches[1].reject(new Error("offline"));
+      await settled();
+      expect(data.getSnapshot()).toEqual({
+        state: { status: "ready", images: [tagged("a.jpg", [])], confirmed: false },
+        isUpdating: false,
+        canChange: false,
+      });
+    });
+
+    test("runs one at a time with other changes and reloads", async () => {
+      const { data, fetches, updates, tagPatches } = await loaded([tagged("a.jpg", ["Nature"])]);
+
+      const rename = data.renameTag("Nature", "Scenery");
+      expect(await outcomeOf(data.deleteTag("Nature"))).toBe("unavailable");
+      expect(await outcomeOf(data.updateMetadata(["a.jpg"], { favorite: true }))).toBe(
+        "unavailable"
+      );
+      const reload = data.load();
+      await settled();
+      expect(fetches).toHaveLength(1);
+      expect(updates).toHaveLength(0);
+      expect(tagPatches).toHaveLength(1);
+
+      tagPatches[0].resolve([
+        { filename: "a.jpg", metadata: { tags: ["Scenery"], favorite: false } },
+      ]);
+      await rename;
+      await settled();
+      expect(fetches).toHaveLength(2);
+      fetches[1].resolve([tagged("a.jpg", ["Scenery"])]);
+      expect(await reload).toBe(true);
+
+      const update = data.updateMetadata(["a.jpg"], { favorite: true });
+      expect(await outcomeOf(data.renameTag("Scenery", "Nature"))).toBe("unavailable");
+      await settled();
+      updates[0].resolve([
+        { filename: "a.jpg", metadata: { tags: ["Scenery"], favorite: true } },
+      ]);
+      await update;
+      expect(tagPatches).toHaveLength(1);
+    });
+
+    test("keeps the images when the server rejects a rename", async () => {
+      const images = [tagged("a.jpg", ["Nature"])];
+      const { data, fetches, tagPatches } = await loaded(images);
+      const rename = data.renameTag("Nature", "Sky");
+      await settled();
+      tagPatches[0].reject(new GalleryApiError("Tag already exists: Sky", "rejected"));
+      await expect(rename).rejects.toThrow("Tag already exists: Sky");
+      expect(fetches).toHaveLength(1);
+      expect(data.getSnapshot()).toEqual({
+        state: { status: "ready", images, confirmed: true },
+        isUpdating: false,
+        canChange: true,
+      });
+    });
+
+    test("reloads after a tag change with an unknown outcome", async () => {
+      const { data, fetches, tagPatches } = await loaded([tagged("a.jpg", ["Nature"])]);
+      const deletion = data.deleteTag("Nature");
+      await settled();
+      tagPatches[0].reject(new GalleryApiError("Could not reach the server", "unknown"));
+      await settled();
+      expect(fetches).toHaveLength(2);
+      fetches[1].reject(new Error("offline"));
+      await expect(deletion).rejects.toThrow("could not be confirmed");
+      expect(data.getSnapshot().state).toEqual({
+        status: "ready",
+        images: [tagged("a.jpg", ["Nature"])],
+        confirmed: false,
+      });
+      expect(await outcomeOf(data.deleteTag("Nature"))).toBe("unavailable");
+    });
   });
 });

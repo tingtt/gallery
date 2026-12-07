@@ -47,6 +47,18 @@ export interface GalleryDataContextValue {
   ): Promise<void>;
 
   deleteImage(filename: string): Promise<void>;
+
+  /**
+   * Renames a tag on every image of the gallery on the server, whatever
+   * images are loaded here. Rejects when `to` is already a tag there.
+   *
+   * Both tag changes resolve once committed. When the answer shows that the
+   * images loaded here were out of date, the gallery is reloaded after that,
+   * and a failed reload leaves it unconfirmed without undoing the change.
+   */
+  renameTag(from: string, to: string): Promise<void>;
+  /** Takes a tag off every image of the gallery on the server. */
+  deleteTag(tag: string): Promise<void>;
 }
 
 const GalleryDataContext = createContext<GalleryDataContextValue | null>(null);
@@ -83,6 +95,8 @@ export default function GalleryDataProvider({
       },
       updateMetadata: data.updateMetadata,
       deleteImage: data.deleteImage,
+      renameTag: data.renameTag,
+      deleteTag: data.deleteTag,
     }),
     [snapshot, data]
   );

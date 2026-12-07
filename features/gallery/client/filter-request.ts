@@ -49,6 +49,29 @@ export function requestFilter(
   };
 }
 
+/**
+ * How to apply `update` at `location` (see `requestFilter`): the request and
+ * the URL to replace the current one with, on the same path. `undefined`
+ * when the filter requested last, or else the filter of the URL, stays as it
+ * is, so that nothing needs replacing.
+ */
+export function replaceFilter(
+  request: FilterRequest | undefined,
+  location: BrowsingLocation,
+  update: (filter: GalleryFilter) => GalleryFilter
+): { request: FilterRequest; href: string } | undefined {
+  const current = standingRequest(request, location) ?? location;
+  const next = requestFilter(request, location, update);
+  const query = serializeFilter(next.filter);
+  if (query == serializeFilter(current.filter)) {
+    return undefined;
+  }
+  return {
+    request: next,
+    href: query == "" ? location.pathname : `${location.pathname}?${query}`,
+  };
+}
+
 /** The request if it still stands at `location`, otherwise `undefined`. */
 export function standingRequest(
   request: FilterRequest | undefined,

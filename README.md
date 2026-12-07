@@ -20,6 +20,14 @@ volumes:
   img_data:
 ```
 
+### Tags and favorites
+
+- **Favorites**: ★ on an image (in the list or on its page) marks it as a favorite.
+- **Tags**: on an image's page, or for several images in selection mode, open the tag editor to add a tag (type a new name and press Enter) or toggle existing ones. Tags are case-sensitive.
+- **Filtering**: `# Tags` in the list header picks tags to browse, combined with *All (AND)* or *Any (OR)*, and can include *Untagged* images; ★ *Favorites* shows favorites only. The filter is kept in the URL (e.g. `/?tag=Nature&tag=Landscape&favorite=true`), so it can be bookmarked and survives moving between the list and image pages.
+- **Selection mode**: *Select* in the list header lets you pick images and add/remove favorites or edit their tags together. The filter cannot be changed while selecting.
+- **Managing tags**: `# Tags` → *Manage tags* lists every tag with the number of images that have it. *Rename* changes a tag on every image (renaming onto another existing tag is refused; tags are not merged). *Delete* removes the tag from every image after a confirmation; the images themselves are kept. A filter naming the tag follows the rename or delete.
+
 ## Data directory structure
 
 ```

@@ -1,4 +1,5 @@
 import type { GalleryImage } from "./image";
+import { patchedTag, type TagPatch } from "./tag";
 
 /** How the named tags of a filter combine. */
 export type TagMatch = "and" | "or";
@@ -30,6 +31,26 @@ export const NO_FILTER: GalleryFilter = Object.freeze({
 /** Whether the filter restricts the images in any way. */
 export function isFiltering(filter: GalleryFilter): boolean {
   return filter.favoriteOnly || filter.tags.length > 0 || filter.includeUntagged;
+}
+
+/**
+ * The filter naming the tags as they are after the patch: a renamed tag by
+ * its new name (once, if the filter names that already), a deleted tag not
+ * at all. Every other condition stays; the filter itself is returned when it
+ * does not name the patched tag.
+ */
+export function withTagPatch(
+  filter: GalleryFilter,
+  patch: TagPatch
+): GalleryFilter {
+  if (!filter.tags.includes(patchedTag(patch))) {
+    return filter;
+  }
+  const tags =
+    patch.operation === "rename"
+      ? filter.tags.map((t) => (t === patch.from ? patch.to : t))
+      : filter.tags.filter((t) => t !== patch.tag);
+  return { ...filter, tags: Array.from(new Set(tags)) };
 }
 
 export function matchesFilter(
