@@ -12,7 +12,7 @@ export default function FavoriteButton({
   image: GalleryImage;
   className?: string;
 }): JSX.Element {
-  const { isUpdating, updateMetadata } = useGalleryData();
+  const { canChange, updateMetadata } = useGalleryData();
   const [pending, setPending] = useState(false);
   const { favorite } = image.metadata;
 
@@ -20,7 +20,7 @@ export default function FavoriteButton({
     <button
       aria-label={favorite ? "Remove from favorites" : "Add to favorites"}
       aria-pressed={favorite}
-      disabled={isUpdating}
+      disabled={!canChange}
       className={className}
       onClick={async () => {
         setPending(true);

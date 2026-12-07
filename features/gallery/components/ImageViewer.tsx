@@ -24,7 +24,7 @@ export default function ImageViewer({
 }: {
   filename: string;
 }): JSX.Element {
-  const { state, isUpdating, deleteImage } = useGalleryData();
+  const { state, canChange, deleteImage } = useGalleryData();
   const router = useRouter();
   const [editingTags, setEditingTags] = useState(false);
 
@@ -75,7 +75,7 @@ export default function ImageViewer({
             <button
               aria-label="Delete"
               className={STYLE_ACTION_BTN}
-              disabled={isUpdating}
+              disabled={!canChange}
               onClick={async () => {
                 if (!confirm("Are you sure you want to permanently delete it?")) {
                   return;

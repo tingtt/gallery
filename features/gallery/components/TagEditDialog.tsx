@@ -5,7 +5,10 @@ import clsx from "clsx";
 import { tagsInUse } from "../model/image";
 import type { MetadataChange } from "../model/metadata";
 import { normalizeTag } from "../model/tag";
-import { useGalleryData } from "../client/providers/GalleryDataProvider";
+import {
+  GalleryChangeUnavailableError,
+  useGalleryData,
+} from "../client/providers/GalleryDataProvider";
 
 export interface TagEditDialogProps {
   filenames: readonly string[];
@@ -26,7 +29,7 @@ export default function TagEditDialog({
   filenames,
   onClose,
 }: TagEditDialogProps): JSX.Element {
-  const { state, isUpdating, updateMetadata } = useGalleryData();
+  const { state, isUpdating, canChange, updateMetadata } = useGalleryData();
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
   const [failure, setFailure] = useState<{
@@ -43,6 +46,9 @@ export default function TagEditDialog({
   const images = state.status == "ready" ? state.images : [];
   const tags = useMemo(() => tagsInUse(images), [images]);
   const targets = images.filter((image) => filenames.includes(image.filename));
+  const targetsExist =
+    filenames.length > 0 &&
+    filenames.every((filename) => targets.some((t) => t.filename == filename));
 
   const assignmentOf = (tag: string): TagAssignment => {
     const tagged = targets.filter((image) => image.metadata.tags.includes(tag));
@@ -59,23 +65,37 @@ export default function TagEditDialog({
       ? tags
       : tags.filter((tag) => tag.toLowerCase().includes(typed.toLowerCase()));
   const isNew = typed !== undefined && !tags.includes(typed);
-  const disabled = isUpdating || targets.length == 0;
+  // Every way to make a change (checkbox, Create, Enter, Retry) goes
+  // through `apply`, which also checks this.
+  const editable = canChange && targetsExist;
 
   /** Resolves whether the change was applied. */
   const apply = async (change: MetadataChange): Promise<boolean> => {
+    if (!editable) {
+      return false;
+    }
     setFailure(undefined);
     try {
       await updateMetadata(filenames, change);
       return true;
     } catch (error) {
-      setFailure({ message: (error as Error).message, change });
+      // A change refused before reaching the server (e.g. by a click racing
+      // a running change) did not fail; the state explains why.
+      if (!(error instanceof GalleryChangeUnavailableError)) {
+        setFailure({ message: (error as Error).message, change });
+      }
       return false;
     }
   };
 
-  const setTyped = async () => {
-    if (typed !== undefined && (await apply({ tags: { add: [typed] } }))) {
-      setQuery("");
+  const createTyped = async () => {
+    if (typed === undefined || !isNew) {
+      return;
+    }
+    const created = typed;
+    if (await apply({ tags: { add: [created] } })) {
+      // Keeps what was typed while the tag was being created.
+      setQuery((query) => (normalizeTag(query) == created ? "" : query));
     }
   };
 
@@ -103,7 +123,7 @@ export default function TagEditDialog({
           className={clsx("flex", "gap-2")}
           onSubmit={(e) => {
             e.preventDefault();
-            setTyped();
+            createTyped();
           }}
         >
           <input
@@ -119,7 +139,7 @@ export default function TagEditDialog({
             <button
               type="submit"
               className={clsx("btn", "btn-sm", "btn-primary")}
-              disabled={disabled}
+              disabled={!editable}
             >
               Create
             </button>
@@ -130,14 +150,14 @@ export default function TagEditDialog({
             <span>{failure.message}</span>
             <button
               className={clsx("btn", "btn-sm")}
-              disabled={disabled}
+              disabled={!editable}
               onClick={() => apply(failure.change)}
             >
               Retry
             </button>
           </div>
         )}
-        {targets.length == 0 ? (
+        {!targetsExist ? (
           <p className="text-sm">The image is no longer in the gallery.</p>
         ) : tags.length == 0 ? (
           <p className={clsx("text-sm", "opacity-70")}>No tags yet.</p>
@@ -161,7 +181,7 @@ export default function TagEditDialog({
                           el.indeterminate = assignment == "some";
                         }
                       }}
-                      disabled={disabled}
+                      disabled={!editable}
                       onChange={() =>
                         apply(
                           assignment == "all"

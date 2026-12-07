@@ -71,6 +71,48 @@ describe("updateMetadata", () => {
       "unknown"
     );
   });
+
+  test("has an unknown outcome when the answer does not describe the named images", async () => {
+    const metadata = { tags: ["Nature"], favorite: false };
+    const invalidBodies = [
+      { updated: [{ filename: "a.jpg", metadata: { tags: [1], favorite: false } }] },
+      { updated: [{ filename: "a.jpg", metadata: { tags: [], favorite: "no" } }] },
+      { updated: [{ filename: "a.jpg" }] },
+      { updated: [{ filename: "", metadata }] },
+      { updated: [] },
+      { updated: [{ filename: "b.jpg", metadata }] },
+      {
+        updated: [
+          { filename: "a.jpg", metadata },
+          { filename: "b.jpg", metadata },
+        ],
+      },
+      {
+        updated: [
+          { filename: "a.jpg", metadata },
+          { filename: "a.jpg", metadata },
+        ],
+      },
+    ];
+    for (const body of invalidBodies) {
+      respond(() => Response.json(body));
+      expect(await outcomeOf(updateMetadata(["a.jpg"], { favorite: true }))).toBe(
+        "unknown"
+      );
+    }
+  });
+
+  test("accepts the metadata of several named images in any order", async () => {
+    const metadata = { tags: [], favorite: true };
+    const updated = [
+      { filename: "b.jpg", metadata },
+      { filename: "a.jpg", metadata },
+    ];
+    respond(() => Response.json({ updated }));
+    expect(await updateMetadata(["a.jpg", "b.jpg"], { favorite: true })).toEqual(
+      updated
+    );
+  });
 });
 
 describe("deleteImage", () => {
@@ -90,6 +132,29 @@ describe("deleteImage", () => {
     respond(() => Response.json({ error: "Image not found" }, { status: 404 }));
     expect(await outcomeOf(deleteImage("a.jpg"))).toBe("rejected");
   });
+
+  test("has an unknown outcome when the server cannot be reached", async () => {
+    respond(() => {
+      throw new TypeError("Failed to fetch");
+    });
+    expect(await outcomeOf(deleteImage("a.jpg"))).toBe("unknown");
+  });
+
+  test("has an unknown outcome on any other successful answer", async () => {
+    const answers = [
+      () => new Response("<html>Sign in</html>", { status: 200 }),
+      () => Response.json({ ok: true }),
+      () => Response.json({ metadataCleanup: "done" }),
+      () => Response.json({ metadataCleanup: "pending", extra: 1 }),
+      () => Response.json([]),
+      () => new Response(null, { status: 204 }),
+      () => Response.json({ metadataCleanup: "pending" }, { status: 201 }),
+    ];
+    for (const answer of answers) {
+      respond(answer);
+      expect(await outcomeOf(deleteImage("a.jpg"))).toBe("unknown");
+    }
+  });
 });
 
 describe("fetchImages", () => {
@@ -97,5 +162,39 @@ describe("fetchImages", () => {
     const images = [{ filename: "a.jpg", metadata: { tags: [], favorite: false } }];
     respond(() => Response.json(images));
     expect(await fetchImages()).toEqual(images);
+  });
+
+  test("resolves with images that have a size", async () => {
+    const images = [
+      {
+        filename: "a.jpg",
+        width: 640,
+        height: 480,
+        metadata: { tags: ["Nature"], favorite: true },
+      },
+    ];
+    respond(() => Response.json(images));
+    expect(await fetchImages()).toEqual(images);
+  });
+
+  test("has an unknown outcome when an image is malformed", async () => {
+    const metadata = { tags: [], favorite: false };
+    const invalidBodies = [
+      { images: [] },
+      [{ metadata }],
+      [{ filename: 1, metadata }],
+      [{ filename: "a.jpg" }],
+      [{ filename: "a.jpg", metadata: { tags: "Nature", favorite: false } }],
+      [{ filename: "a.jpg", metadata: { tags: [null], favorite: false } }],
+      [{ filename: "a.jpg", metadata: { tags: [], favorite: 1 } }],
+      [{ filename: "a.jpg", width: "640", metadata }],
+      [{ filename: "a.jpg", height: null, metadata }],
+    ];
+    for (const body of invalidBodies) {
+      respond(() => Response.json(body));
+      expect(await outcomeOf(fetchImages())).toBe("unknown");
+    }
+    respond(() => new Response("<html>Sign in</html>", { status: 200 }));
+    expect(await outcomeOf(fetchImages())).toBe("unknown");
   });
 });

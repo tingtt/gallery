@@ -1,8 +1,8 @@
 import type { GalleryImage } from "../model/image";
 import type {
+  ImageMetadata,
   ImageMetadataUpdate,
   MetadataChange,
-  MetadataUpdateResult,
 } from "../model/metadata";
 
 /**
@@ -26,12 +26,19 @@ export class GalleryApiError extends Error {
 /** All images, most recently modified first, with their metadata. */
 export async function fetchImages(): Promise<GalleryImage[]> {
   const res = await send("/api/images", { method: "GET" });
-  return readJson<GalleryImage[]>(res, Array.isArray);
+  return readJson(
+    res,
+    (body): body is GalleryImage[] =>
+      Array.isArray(body) && body.every(isGalleryImage)
+  );
 }
 
 /**
  * Applies one change to the metadata of every named image, or to none of
  * them, and resolves with the resulting metadata of those images.
+ *
+ * An answer that does not give the metadata of exactly the named images has
+ * an unknown outcome: the change may have been committed.
  */
 export async function updateMetadata(
   filenames: readonly string[],
@@ -42,9 +49,13 @@ export async function updateMetadata(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ filenames, ...change }),
   });
-  const result = await readJson<MetadataUpdateResult>(
+  const result = await readJson(
     res,
-    (body) => isObject(body) && Array.isArray(body.updated)
+    (body): body is { updated: ImageMetadataUpdate[] } =>
+      isObject(body) &&
+      Array.isArray(body.updated) &&
+      body.updated.every(isImageMetadataUpdate) &&
+      namesExactly(body.updated, filenames)
   );
   return result.updated;
 }
@@ -53,12 +64,27 @@ export async function updateMetadata(
  * Deletes the image.
  *
  * Resolves once the image itself is deleted, even when the server reports
- * that discarding its metadata is still pending.
+ * that discarding its metadata is still pending. Only a 200 with no body or
+ * with `{ metadataCleanup: "pending" }` tells that; any other answer (e.g. a
+ * sign-in page) has an unknown outcome.
  */
 export async function deleteImage(filename: string): Promise<void> {
-  await send(`/api/images/${encodeURIComponent(filename)}`, {
+  const res = await send(`/api/images/${encodeURIComponent(filename)}`, {
     method: "DELETE",
   });
+  const text = res.status == 200 ? await res.text().catch(() => undefined) : undefined;
+  if (text === "") {
+    return;
+  }
+  const body = parseJson(text);
+  if (
+    isObject(body) &&
+    Object.keys(body).length == 1 &&
+    body.metadataCleanup === "pending"
+  ) {
+    return;
+  }
+  throw unexpectedResponse();
 }
 
 async function send(url: string, init: RequestInit): Promise<Response> {
@@ -85,14 +111,63 @@ async function send(url: string, init: RequestInit): Promise<Response> {
 
 async function readJson<T>(
   res: Response,
-  isExpected: (body: unknown) => boolean
+  isExpected: (body: unknown) => body is T
 ): Promise<T> {
   const body: unknown = await res.json().catch(() => undefined);
   if (!isExpected(body)) {
-    throw new GalleryApiError("The server returned an unexpected response", "unknown");
+    throw unexpectedResponse();
   }
-  return body as T;
+  return body;
 }
+
+const unexpectedResponse = () =>
+  new GalleryApiError("The server returned an unexpected response", "unknown");
+
+const parseJson = (text: string | undefined): unknown => {
+  try {
+    return text === undefined ? undefined : JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
+const isGalleryImage = (value: unknown): value is GalleryImage =>
+  isObject(value) &&
+  isFilename(value.filename) &&
+  isOptionalSize(value.width) &&
+  isOptionalSize(value.height) &&
+  isImageMetadata(value.metadata);
+
+const isImageMetadataUpdate = (value: unknown): value is ImageMetadataUpdate =>
+  isObject(value) &&
+  isFilename(value.filename) &&
+  isImageMetadata(value.metadata);
+
+const isImageMetadata = (value: unknown): value is ImageMetadata =>
+  isObject(value) &&
+  Array.isArray(value.tags) &&
+  value.tags.every((tag) => typeof tag == "string") &&
+  typeof value.favorite == "boolean";
+
+const isFilename = (value: unknown): value is string =>
+  typeof value == "string" && value != "";
+
+const isOptionalSize = (value: unknown): boolean =>
+  value === undefined || (typeof value == "number" && Number.isFinite(value));
+
+/** Whether the updates name each of the filenames once, and nothing else. */
+const namesExactly = (
+  updates: readonly ImageMetadataUpdate[],
+  filenames: readonly string[]
+): boolean => {
+  const requested = new Set(filenames);
+  const updated = new Set(updates.map((update) => update.filename));
+  return (
+    updated.size == updates.length &&
+    updated.size == requested.size &&
+    Array.from(requested).every((filename) => updated.has(filename))
+  );
+};
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
