@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-} from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { GalleryImage } from "@/features/gallery/model/image";
 import {
@@ -17,6 +11,11 @@ import {
   type GalleryFilter,
 } from "@/features/gallery/model/filter";
 import * as url from "../filter-url";
+import {
+  requestFilter,
+  standingRequest,
+  type FilterRequest,
+} from "../filter-request";
 import { useGalleryData } from "./GalleryDataProvider";
 
 /**
@@ -37,8 +36,10 @@ export interface GalleryBrowsingContextValue {
 
   /**
    * Replaces the filter of the current URL, without adding a history entry,
-   * with `update` applied to the latest filter requested, so that a change
-   * made before an earlier one reaches the URL builds on it.
+   * with `update` applied to the latest filter requested on this page, so
+   * that a change made before an earlier one reaches the URL builds on it.
+   * Once the URL shows anything but the way to that filter, the request is
+   * over and later changes build on the URL again.
    */
   updateFilter(update: (filter: GalleryFilter) => GalleryFilter): void;
 
@@ -50,9 +51,13 @@ export interface GalleryBrowsingContextValue {
    */
   getReturnImage(filename: string): GalleryImage | undefined;
 
-  /** The list browsed with the filter, scrolled to `anchor`. */
+  /**
+   * The list browsed with the filter, scrolled to `anchor`. While a filter
+   * requested by `updateFilter` is on its way to the URL, that filter, so
+   * that leaving the page meanwhile keeps it.
+   */
   galleryHref(anchor?: string): string;
-  /** The detail page of the image, browsed with the filter. */
+  /** The detail page of the image, browsed as `galleryHref` is. */
   imageHref(filename: string): string;
 }
 
@@ -62,7 +67,8 @@ const GalleryBrowsingContext =
 /**
  * Derives browsing from the URL and the images of `GalleryDataProvider`; it
  * owns neither. The only thing kept is a filter requested and not reflected
- * by the URL yet.
+ * by the URL yet, which is dropped as soon as the URL does not stand for it
+ * (see `FilterRequest`) or the browser history moves.
  *
  * Uses `useSearchParams`, so it must be rendered within a Suspense boundary
  * for the pages prerendered at build time.
@@ -86,52 +92,44 @@ export default function GalleryBrowsingProvider({
     [images, filter]
   );
 
-  // The filter last requested by `updateFilter` while the URL does not show
-  // it yet. Dropped once the URL shows it, or when the URL moves elsewhere
-  // through the browser history.
-  const requested = useRef<{ pathname: string; filter: GalleryFilter }>();
+  const location = useMemo(() => ({ pathname, filter }), [pathname, filter]);
+  const [request, setRequest] = useState<FilterRequest>();
+  // Dropped in the render that shows the URL no longer standing for it, so
+  // that returning to the URL it started from later does not revive it.
+  const standing = standingRequest(request, location);
+  if (standing !== request) {
+    setRequest(standing);
+  }
+  // Back or forward may land on a URL the request would stand at; it is the
+  // browser's choice, not the request's.
   useEffect(() => {
-    const pending = requested.current;
-    if (
-      pending !== undefined &&
-      url.serializeFilter(pending.filter) == url.serializeFilter(filter)
-    ) {
-      requested.current = undefined;
-    }
-  }, [filter]);
-  useEffect(() => {
-    const forget = () => {
-      requested.current = undefined;
-    };
+    const forget = () => setRequest(undefined);
     window.addEventListener("popstate", forget);
     return () => window.removeEventListener("popstate", forget);
   }, []);
 
   const value = useMemo((): GalleryBrowsingContextValue => {
     const all = images ?? [];
+    const browsed = standing?.filter ?? filter;
     return {
       filter,
       filteredImages,
       updateFilter: (update) => {
-        const pending = requested.current;
-        const latest =
-          pending !== undefined && pending.pathname == pathname
-            ? pending.filter
-            : filter;
-        const next = update(latest);
-        requested.current = { pathname, filter: next };
-        const nextQuery = url.serializeFilter(next);
-        router.replace(nextQuery == "" ? pathname : `${pathname}?${nextQuery}`, {
-          scroll: false,
-        });
+        const next = requestFilter(standing, location, update);
+        setRequest(next);
+        const nextQuery = url.serializeFilter(next.filter);
+        router.replace(
+          nextQuery == "" ? pathname : `${pathname}?${nextQuery}`,
+          { scroll: false }
+        );
       },
       getAdjacentImages: (filename) =>
         findAdjacentImages(all, filter, filename),
       getReturnImage: (filename) => findReturnImage(all, filter, filename),
-      galleryHref: (anchor) => url.galleryHref(filter, anchor),
-      imageHref: (filename) => url.imageHref(filter, filename),
+      galleryHref: (anchor) => url.galleryHref(browsed, anchor),
+      imageHref: (filename) => url.imageHref(browsed, filename),
     };
-  }, [images, filter, filteredImages, pathname, router]);
+  }, [images, filter, filteredImages, standing, location, pathname, router]);
 
   return (
     <GalleryBrowsingContext.Provider value={value}>
