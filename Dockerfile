@@ -1,7 +1,7 @@
 #
 # dev
 #
-FROM oven/bun:1.3.11 as dev
+FROM oven/bun:1.4.5 as dev
 
 WORKDIR /app
 COPY . .
@@ -13,7 +13,7 @@ CMD [ "bun", "dev" ]
 #
 # Builder
 #
-FROM oven/bun:1.3.11 as builder
+FROM oven/bun:1.4.5 as builder
 
 WORKDIR /app
 COPY . .

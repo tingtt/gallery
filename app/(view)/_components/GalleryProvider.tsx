@@ -9,12 +9,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { ImageData } from "@/app/api/images/route";
+import type { GalleryImage } from "@/features/gallery/model/image";
 
 export type GalleryState =
   | { status: "loading" }
   | { status: "error"; error: string }
-  | { status: "ready"; images: ImageData[] };
+  | { status: "ready"; images: GalleryImage[] };
 
 interface GalleryContextValue {
   state: GalleryState;
@@ -88,11 +88,11 @@ export function useGallery(): GalleryContextValue {
   return value;
 }
 
-const fetchImages = async (): Promise<ImageData[]> => {
+const fetchImages = async (): Promise<GalleryImage[]> => {
   const res = await fetch("/api/images", { cache: "no-store" });
   if (res.status != 200) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error ?? `Failed to load images (${res.status})`);
   }
-  return (await res.json()) as ImageData[];
+  return (await res.json()) as GalleryImage[];
 };

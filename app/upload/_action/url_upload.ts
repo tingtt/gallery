@@ -39,7 +39,7 @@ export default async function UploadWithURL(formData: FormData) {
     const fileStream = fs.createWriteStream(filePath);
 
     // Stream the response body into the file
-    new Promise((resolve, reject) => {
+    new Promise<void>((resolve, reject) => {
       if (res.body == null) {
         return;
       }
