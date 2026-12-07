@@ -10,22 +10,26 @@ import {
   useGalleryData,
 } from "../client/providers/GalleryDataProvider";
 import { useGalleryBrowsing } from "../client/providers/GalleryBrowsingProvider";
+import UnconfirmedGalleryAlert from "./UnconfirmedGalleryAlert";
 
 export interface TagManageDialogProps {
   onClose(): void;
 }
 
-/** A tag being renamed: what has been typed and why it was not applied. */
+/** A tag being renamed and what has been typed. */
 interface Renaming {
   tag: string;
   typed: string;
-  failure?: string;
 }
 
-/** A tag whose deletion awaits confirmation, and why it was not applied. */
-interface Deleting {
-  tag: string;
-  failure?: string;
+/**
+ * A tag change that was not applied, or whose outcome is unknown, and what
+ * the user should know about it. It names the change itself, so it stays
+ * meaningful when the tag is no longer listed.
+ */
+interface UnappliedChange {
+  patch: TagPatch;
+  message: string;
 }
 
 /**
@@ -34,6 +38,10 @@ interface Deleting {
  * Every tag in the gallery is listed with the number of images that have it,
  * whatever is browsed. A rename or delete committed by the server is carried
  * over to the filter being browsed, so it keeps naming the same images.
+ *
+ * A change not known to be applied is told above the tags, not in the row of
+ * its tag, which a reload may have taken away. While the gallery is
+ * unconfirmed, it can be reloaded from here, and no change is accepted.
  */
 export default function TagManageDialog({
   onClose,
@@ -44,7 +52,8 @@ export default function TagManageDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
   const [renaming, setRenaming] = useState<Renaming>();
-  const [deleting, setDeleting] = useState<Deleting>();
+  const [deleting, setDeleting] = useState<string>();
+  const [unapplied, setUnapplied] = useState<UnappliedChange>();
 
   useEffect(() => {
     if (dialog.current?.open == false) {
@@ -63,18 +72,18 @@ export default function TagManageDialog({
     q == ""
       ? summaries
       : summaries.filter((summary) => summary.name.toLowerCase().includes(q));
-  const confirming = summaries.find((summary) => summary.name == deleting?.tag);
+  const confirming = summaries.find((summary) => summary.name == deleting);
 
   /**
    * Applies the patch, then carries it over to the filter browsed by then.
-   * Resolves whether it was applied, or why not when the user should know.
+   * Resolves whether it was applied; when not, or when it is unknown, tells
+   * why if the user should know.
    */
-  const apply = async (
-    patch: TagPatch
-  ): Promise<{ applied: true } | { applied: false; failure?: string }> => {
+  const apply = async (patch: TagPatch): Promise<boolean> => {
     if (!canChange) {
-      return { applied: false };
+      return false;
     }
+    setUnapplied(undefined);
     try {
       await (patch.operation == "rename"
         ? renameTag(patch.from, patch.to)
@@ -82,16 +91,13 @@ export default function TagManageDialog({
     } catch (error) {
       // A change refused before reaching the server (e.g. by a click racing
       // a running change) did not fail; the state explains why.
-      return {
-        applied: false,
-        failure:
-          error instanceof GalleryChangeUnavailableError
-            ? undefined
-            : (error as Error).message,
-      };
+      if (!(error instanceof GalleryChangeUnavailableError)) {
+        setUnapplied({ patch, message: (error as Error).message });
+      }
+      return false;
     }
     updateFilter((filter) => withTagPatch(filter, patch));
-    return { applied: true };
+    return true;
   };
 
   // Save, Enter and Retry all go through `rename`.
@@ -108,33 +114,26 @@ export default function TagManageDialog({
     if (validation.status == "invalid") {
       return;
     }
-    setRenaming({ tag, typed });
-    const result = await apply({ operation: "rename", from: tag, to: validation.to });
-    // Leaves alone a rename started or cancelled meanwhile.
-    setRenaming((current) =>
-      current?.tag != tag
-        ? current
-        : result.applied
-          ? undefined
-          : { ...current, failure: result.failure }
-    );
+    const applied = await apply({ operation: "rename", from: tag, to: validation.to });
+    // Keeps what was typed unless applied, and leaves alone a rename started
+    // or cancelled meanwhile.
+    if (applied) {
+      setRenaming((current) => (current?.tag == tag ? undefined : current));
+    }
   };
 
   const remove = async () => {
     if (deleting === undefined || !canChange) {
       return;
     }
-    const { tag } = deleting;
-    setDeleting({ tag });
-    const result = await apply({ operation: "delete", tag });
-    setDeleting((current) =>
-      current?.tag != tag
-        ? current
-        : result.applied
-          ? undefined
-          : { ...current, failure: result.failure }
-    );
+    const tag = deleting;
+    if (await apply({ operation: "delete", tag })) {
+      setDeleting((current) => (current == tag ? undefined : current));
+    }
   };
+
+  const unappliedRename =
+    unapplied?.patch.operation == "rename" ? unapplied.patch : undefined;
 
   return (
     <dialog ref={dialog} className="modal" onClose={onClose}>
@@ -159,10 +158,20 @@ export default function TagManageDialog({
           Manage tags
           {isUpdating && <span className="loading loading-spinner loading-xs" />}
         </h3>
+        {unapplied !== undefined && (
+          <UnappliedChangeAlert
+            change={unapplied}
+            onDismiss={() => setUnapplied(undefined)}
+          />
+        )}
+        <UnconfirmedGalleryAlert inline />
         {confirming !== undefined ? (
           <DeleteConfirmation
             summary={confirming}
-            failure={deleting?.failure}
+            failed={
+              unapplied?.patch.operation == "delete" &&
+              unapplied.patch.tag == confirming.name
+            }
             disabled={!canChange}
             onConfirm={remove}
             onCancel={() => setDeleting(undefined)}
@@ -195,6 +204,11 @@ export default function TagManageDialog({
                     {renaming?.tag == summary.name ? (
                       <RenameForm
                         renaming={renaming}
+                        failedTo={
+                          unappliedRename?.from == renaming.tag
+                            ? unappliedRename.to
+                            : undefined
+                        }
                         existing={names}
                         disabled={!canChange}
                         onType={(typed) =>
@@ -207,12 +221,13 @@ export default function TagManageDialog({
                       <TagRow
                         summary={summary}
                         disabled={!canChange}
-                        onRename={() =>
-                          setRenaming({ tag: summary.name, typed: summary.name })
-                        }
+                        onRename={() => {
+                          setDeleting(undefined);
+                          setRenaming({ tag: summary.name, typed: summary.name });
+                        }}
                         onDelete={() => {
                           setRenaming(undefined);
-                          setDeleting({ tag: summary.name });
+                          setDeleting(summary.name);
                         }}
                       />
                     )}
@@ -232,6 +247,34 @@ export default function TagManageDialog({
 
 const imagesText = (count: number) =>
   count == 1 ? "1 image" : `${count} images`;
+
+function UnappliedChangeAlert({
+  change: { patch, message },
+  onDismiss,
+}: {
+  change: UnappliedChange;
+  onDismiss(): void;
+}): JSX.Element {
+  return (
+    <div role="alert" className={clsx("alert", "alert-error", "text-sm")}>
+      <span className="break-words">
+        <span className="font-bold">
+          {patch.operation == "rename"
+            ? `Renaming "${patch.from}" to "${patch.to}"`
+            : `Removing "${patch.tag}"`}
+        </span>
+        : {message}
+      </span>
+      <button
+        aria-label="Dismiss"
+        className={clsx("btn", "btn-ghost", "btn-xs")}
+        onClick={onDismiss}
+      >
+        ✕
+      </button>
+    </div>
+  );
+}
 
 function TagRow({
   summary,
@@ -276,11 +319,13 @@ function TagRow({
 }
 
 /**
- * Edits the name of a tag in its row. What is wrong with the name typed is
- * shown as it is typed; what the server refused stays until the next try.
+ * Edits the name of a tag in its row, showing what is wrong with the name
+ * typed as it is typed. Saving offers a retry while the name typed is the one
+ * last tried without being applied (`failedTo`).
  */
 function RenameForm({
   renaming,
+  failedTo,
   existing,
   disabled,
   onType,
@@ -288,6 +333,7 @@ function RenameForm({
   onCancel,
 }: {
   renaming: Renaming;
+  failedTo?: string;
   existing: readonly string[];
   disabled: boolean;
   onType(typed: string): void;
@@ -295,8 +341,7 @@ function RenameForm({
   onCancel(): void;
 }): JSX.Element {
   const validation = validateTagRename(renaming.tag, renaming.typed, existing);
-  const problem =
-    validation.status == "invalid" ? validation.reason : renaming.failure;
+  const problem = validation.status == "invalid" ? validation.reason : undefined;
 
   return (
     <form
@@ -332,7 +377,7 @@ function RenameForm({
             className={clsx("btn", "btn-primary", "btn-sm")}
             disabled={disabled || validation.status == "invalid"}
           >
-            {renaming.failure !== undefined && validation.status == "rename"
+            {validation.status == "rename" && validation.to == failedTo
               ? "Retry"
               : "Save"}
           </button>
@@ -356,13 +401,13 @@ function RenameForm({
 
 function DeleteConfirmation({
   summary,
-  failure,
+  failed,
   disabled,
   onConfirm,
   onCancel,
 }: {
   summary: TagSummary;
-  failure?: string;
+  failed: boolean;
   disabled: boolean;
   onConfirm(): void;
   onCancel(): void;
@@ -373,11 +418,6 @@ function DeleteConfirmation({
         Remove &quot;{summary.name}&quot; from {imagesText(summary.imageCount)}?
         This does not delete the images.
       </p>
-      {failure !== undefined && (
-        <div role="alert" className={clsx("alert", "alert-error", "text-sm")}>
-          <span className="break-words">{failure}</span>
-        </div>
-      )}
       <div className={clsx("flex", "justify-end", "gap-2")}>
         <button className={clsx("btn", "btn-ghost", "btn-sm")} onClick={onCancel}>
           Cancel
@@ -388,7 +428,7 @@ function DeleteConfirmation({
           disabled={disabled}
           onClick={onConfirm}
         >
-          {failure !== undefined ? "Retry" : "Remove"}
+          {failed ? "Retry" : "Remove"}
         </button>
       </div>
     </div>
