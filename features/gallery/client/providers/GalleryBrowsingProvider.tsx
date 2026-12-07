@@ -42,6 +42,11 @@ export interface GalleryBrowsingContextValue {
    * over and later changes build on the URL again.
    */
   updateFilter(update: (filter: GalleryFilter) => GalleryFilter): void;
+  /**
+   * Whether a filter requested by `updateFilter` is still on its way to the
+   * URL, so that `filter` and `filteredImages` are about to change.
+   */
+  isFilterPending: boolean;
 
   /** The matching images nearest before and after the named image. */
   getAdjacentImages(filename: string): AdjacentImages;
@@ -123,6 +128,7 @@ export default function GalleryBrowsingProvider({
           { scroll: false }
         );
       },
+      isFilterPending: standing !== undefined,
       getAdjacentImages: (filename) =>
         findAdjacentImages(all, filter, filename),
       getReturnImage: (filename) => findReturnImage(all, filter, filename),

@@ -158,7 +158,11 @@ export default function TagEditDialog({
           </div>
         )}
         {!targetsExist ? (
-          <p className="text-sm">The image is no longer in the gallery.</p>
+          <p className="text-sm">
+            {filenames.length == 1
+              ? "The image is no longer in the gallery."
+              : "Some of the images are no longer in the gallery."}
+          </p>
         ) : tags.length == 0 ? (
           <p className={clsx("text-sm", "opacity-70")}>No tags yet.</p>
         ) : (

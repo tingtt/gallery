@@ -6,13 +6,19 @@ import { NO_FILTER } from "../model/filter";
 import { anchorOf } from "../client/filter-url";
 import { useGalleryData } from "../client/providers/GalleryDataProvider";
 import { useGalleryBrowsing } from "../client/providers/GalleryBrowsingProvider";
+import { useGallerySelection } from "../client/providers/GallerySelectionProvider";
 import GalleryTile from "./GalleryTile";
 import TagEditDialog from "./TagEditDialog";
 
-/** The images browsed with the filter, as a grid of tiles. */
+/**
+ * The images of the list, as a grid of tiles: those browsed with the filter,
+ * or, while selecting, those the selection works within.
+ */
 export default function GalleryGrid(): JSX.Element {
   const { state } = useGalleryData();
-  const { filteredImages, updateFilter, imageHref } = useGalleryBrowsing();
+  const { updateFilter, imageHref } = useGalleryBrowsing();
+  const selection = useGallerySelection();
+  const { visibleImages } = selection;
   // Held here, not in a tile, so that the dialog stays open when editing
   // takes its image out of the filter (and its tile out of the grid).
   const [editingTagsOf, setEditingTagsOf] = useState<string>();
@@ -45,7 +51,7 @@ export default function GalleryGrid(): JSX.Element {
         <p className={clsx("p-8", "text-center", "opacity-70")}>
           No images in the gallery yet.
         </p>
-      ) : filteredImages.length == 0 ? (
+      ) : !selection.active && visibleImages.length == 0 ? (
         <div
           className={clsx(
             ["flex", "flex-col", "items-center", "gap-3", "p-8"],
@@ -62,12 +68,26 @@ export default function GalleryGrid(): JSX.Element {
         </div>
       ) : (
         <div className={clsx("flex", "flex-wrap", "justify-center")}>
-          {filteredImages.map((image) => (
+          {visibleImages.map((image) => (
             <GalleryTile
               key={image.filename}
               image={image}
-              href={imageHref(image.filename)}
-              onEditTags={() => setEditingTagsOf(image.filename)}
+              mode={
+                selection.active
+                  ? {
+                      kind: "select",
+                      selected: selection.selectedFilenames.has(image.filename),
+                      onSelect: (range) =>
+                        range
+                          ? selection.selectRange(image.filename)
+                          : selection.toggle(image.filename),
+                    }
+                  : {
+                      kind: "browse",
+                      href: imageHref(image.filename),
+                      onEditTags: () => setEditingTagsOf(image.filename),
+                    }
+              }
             />
           ))}
         </div>

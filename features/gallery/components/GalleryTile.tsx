@@ -13,48 +13,119 @@ const STYLE_OVERLAY_BUTTON = clsx(
 );
 
 /**
- * An image that opens its detail page, overlaid with its metadata and the
- * controls to edit it.
+ * How a tile responds: browsing opens the image and edits it alone; selecting
+ * selects it (and, with Shift, the range up to it) for editing together.
+ */
+export type GalleryTileMode =
+  | {
+      kind: "browse";
+      /** The detail page of the image. */
+      href: string;
+      onEditTags(): void;
+    }
+  | {
+      kind: "select";
+      selected: boolean;
+      onSelect(range: boolean): void;
+    };
+
+/**
+ * An image overlaid with its metadata. Browsing, it opens its detail page and
+ * offers the controls to edit it; selecting, the whole tile toggles whether it
+ * is selected and the metadata is shown only.
  *
  * The controls are siblings of the link, so using them never opens the image.
  * The tile is scrolled to below the sticky header of the list.
  */
 export default function GalleryTile({
   image,
-  href,
-  onEditTags,
+  mode,
 }: {
   image: GalleryImage;
-  /** The detail page of the image. */
-  href: string;
-  onEditTags(): void;
+  mode: GalleryTileMode;
 }): JSX.Element {
-  const { tags } = image.metadata;
-
+  const { tags, favorite } = image.metadata;
+  const picture = (
+    <img
+      className={clsx("object-cover", "h-[320px]", "w-[320px]")}
+      alt={image.filename}
+      src={`/api/images/${encodeURIComponent(image.filename)}`}
+      width={image.width ?? 320}
+      height={image.height ?? 320}
+      loading="lazy"
+    />
+  );
   return (
     <div
       id={image.filename}
       className={clsx("group", "relative", "h-[320px]", "w-[320px]", "scroll-mt-14")}
     >
-      <Link href={href} prefetch={false}>
-        <img
-          className={clsx("object-cover", "h-[320px]", "w-[320px]")}
-          alt={image.filename}
-          src={`/api/images/${encodeURIComponent(image.filename)}`}
-          width={image.width ?? 320}
-          height={image.height ?? 320}
-          loading="lazy"
-        />
-      </Link>
-      <FavoriteButton
-        image={image}
-        className={clsx(STYLE_OVERLAY_BUTTON, "top-2", "right-2")}
-      />
+      {mode.kind == "browse" ? (
+        <>
+          <Link href={mode.href} prefetch={false}>
+            {picture}
+          </Link>
+          <FavoriteButton
+            image={image}
+            className={clsx(STYLE_OVERLAY_BUTTON, "top-2", "right-2")}
+          />
+        </>
+      ) : (
+        // One button for the whole tile, so that a click toggles it once
+        // wherever it lands; the checkbox only shows the state.
+        <button
+          type="button"
+          aria-pressed={mode.selected}
+          aria-label={`Select ${image.filename}`}
+          className={clsx(
+            ["block", "h-full", "w-full", "select-none"],
+            mode.selected && [
+              "outline",
+              "outline-4",
+              "-outline-offset-4",
+              "outline-primary",
+            ]
+          )}
+          onClick={(e) => mode.onSelect(e.shiftKey)}
+        >
+          {picture}
+          <span
+            className={clsx(
+              ["pointer-events-none", "absolute", "inset-0"],
+              mode.selected && "bg-primary/25"
+            )}
+          />
+          <input
+            type="checkbox"
+            aria-hidden
+            tabIndex={-1}
+            readOnly
+            checked={mode.selected}
+            className={clsx(
+              ["pointer-events-none", "absolute", "left-2", "top-2"],
+              ["checkbox", "checkbox-primary", "bg-base-100/80"]
+            )}
+          />
+          {favorite && (
+            <span
+              aria-label="Favorite"
+              className={clsx(
+                ["absolute", "right-2", "top-2"],
+                ["flex", "h-8", "w-8", "items-center", "justify-center"],
+                ["rounded-full", "bg-black/40", "text-warning"]
+              )}
+            >
+              ★
+            </span>
+          )}
+        </button>
+      )}
       {tags.length > 0 && (
         <ul
           aria-label="Tags"
           className={clsx(
-            ["pointer-events-none", "absolute", "bottom-3", "left-2", "right-12"],
+            ["pointer-events-none", "absolute", "bottom-3", "left-2"],
+            mode.kind == "browse" ? "right-12" : "right-2",
             ["flex", "gap-1", "overflow-hidden"]
           )}
         >
@@ -81,19 +152,21 @@ export default function GalleryTile({
           )}
         </ul>
       )}
-      <button
-        aria-label="Edit tags"
-        className={clsx(
-          STYLE_OVERLAY_BUTTON,
-          ["bottom-2", "right-2"],
-          // Shown on hover or focus where a pointer can hover; always on touch.
-          ["opacity-0", "group-hover:opacity-100", "focus-visible:opacity-100"],
-          "[@media(hover:none)]:opacity-100"
-        )}
-        onClick={onEditTags}
-      >
-        #
-      </button>
+      {mode.kind == "browse" && (
+        <button
+          aria-label="Edit tags"
+          className={clsx(
+            STYLE_OVERLAY_BUTTON,
+            ["bottom-2", "right-2"],
+            // Shown on hover or focus where a pointer can hover; always on touch.
+            ["opacity-0", "group-hover:opacity-100", "focus-visible:opacity-100"],
+            "[@media(hover:none)]:opacity-100"
+          )}
+          onClick={mode.onEditTags}
+        >
+          #
+        </button>
+      )}
     </div>
   );
 }

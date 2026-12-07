@@ -6,17 +6,22 @@ import { tagsInUse } from "../model/image";
 import { isFiltering, NO_FILTER, type GalleryFilter } from "../model/filter";
 import { useGalleryData } from "../client/providers/GalleryDataProvider";
 import { useGalleryBrowsing } from "../client/providers/GalleryBrowsingProvider";
+import { useGallerySelection } from "../client/providers/GallerySelectionProvider";
+import SelectionToolbar from "./SelectionToolbar";
 
 /**
  * The header of the list: chooses which images are browsed and tells how many
  * of them are shown. It stays at the top of the screen while scrolling, over
  * the images, which show through it.
  *
- * It only changes the filter (the URL); it never changes the images.
+ * Browsing, it only changes the filter (the URL); it never changes the
+ * images. Selecting, it offers the selection and its editing instead, and
+ * the filter cannot be changed.
  */
 export default function GalleryToolbar(): JSX.Element {
   const { state } = useGalleryData();
   const { filter, filteredImages, updateFilter } = useGalleryBrowsing();
+  const selection = useGallerySelection();
   const images = state.status == "ready" ? state.images : undefined;
 
   const toggleTag = (tag: string) =>
@@ -40,76 +45,89 @@ export default function GalleryToolbar(): JSX.Element {
         ["border-b", "border-base-content/10"]
       )}
     >
-      <TagFilterMenu
-        tags={images === undefined ? [] : tagsInUse(images)}
-        filter={filter}
-        onToggleTag={toggleTag}
-        onChangeTagMatch={(tagMatch) =>
-          updateFilter((f) => ({ ...f, tagMatch }))
-        }
-        onToggleUntagged={() =>
-          updateFilter((f) => ({ ...f, includeUntagged: !f.includeUntagged }))
-        }
-      />
-      <button
-        aria-pressed={filter.favoriteOnly}
-        className={clsx(
-          ["btn", "btn-sm", "shrink-0"],
-          filter.favoriteOnly ? "btn-warning" : "btn-ghost"
-        )}
-        onClick={() =>
-          updateFilter((f) => ({ ...f, favoriteOnly: !f.favoriteOnly }))
-        }
-      >
-        ★<span className={clsx("hidden", "sm:inline")}>Favorites</span>
-      </button>
-      <ul
-        aria-label="Active filters"
-        className={clsx(
-          ["flex", "min-w-0", "grow", "items-center", "gap-1"],
-          ["overflow-x-auto", "whitespace-nowrap"]
-        )}
-      >
-        {filter.favoriteOnly && (
-          <FilterChip
-            label="Favorites"
-            onRemove={() => updateFilter((f) => ({ ...f, favoriteOnly: false }))}
-          />
-        )}
-        {filter.tags.map((tag, i) => (
-          <FilterChip
-            key={tag}
-            conjunction={i > 0 ? filter.tagMatch : undefined}
-            label={tag}
-            onRemove={() => removeTag(tag)}
-          />
-        ))}
-        {filter.includeUntagged && (
-          <FilterChip
-            conjunction={filter.tags.length > 0 ? "or" : undefined}
-            label="Untagged"
-            italic
-            onRemove={() =>
-              updateFilter((f) => ({ ...f, includeUntagged: false }))
+      {selection.active ? (
+        <SelectionToolbar />
+      ) : (
+        <>
+          <TagFilterMenu
+            tags={images === undefined ? [] : tagsInUse(images)}
+            filter={filter}
+            onToggleTag={toggleTag}
+            onChangeTagMatch={(tagMatch) =>
+              updateFilter((f) => ({ ...f, tagMatch }))
+            }
+            onToggleUntagged={() =>
+              updateFilter((f) => ({ ...f, includeUntagged: !f.includeUntagged }))
             }
           />
-        )}
-      </ul>
-      {images !== undefined && (
-        <span
-          aria-label={`Showing ${filteredImages.length} of ${images.length} images`}
-          className={clsx("shrink-0", "text-sm", "tabular-nums", "opacity-70")}
-        >
-          {filteredImages.length} / {images.length}
-        </span>
-      )}
-      {isFiltering(filter) && (
-        <button
-          className={clsx("btn", "btn-ghost", "btn-sm", "shrink-0")}
-          onClick={() => updateFilter(() => NO_FILTER)}
-        >
-          Clear
-        </button>
+          <button
+            aria-pressed={filter.favoriteOnly}
+            className={clsx(
+              ["btn", "btn-sm", "shrink-0"],
+              filter.favoriteOnly ? "btn-warning" : "btn-ghost"
+            )}
+            onClick={() =>
+              updateFilter((f) => ({ ...f, favoriteOnly: !f.favoriteOnly }))
+            }
+          >
+            ★<span className={clsx("hidden", "sm:inline")}>Favorites</span>
+          </button>
+          <ul
+            aria-label="Active filters"
+            className={clsx(
+              ["flex", "min-w-0", "grow", "items-center", "gap-1"],
+              ["overflow-x-auto", "whitespace-nowrap"]
+            )}
+          >
+            {filter.favoriteOnly && (
+              <FilterChip
+                label="Favorites"
+                onRemove={() => updateFilter((f) => ({ ...f, favoriteOnly: false }))}
+              />
+            )}
+            {filter.tags.map((tag, i) => (
+              <FilterChip
+                key={tag}
+                conjunction={i > 0 ? filter.tagMatch : undefined}
+                label={tag}
+                onRemove={() => removeTag(tag)}
+              />
+            ))}
+            {filter.includeUntagged && (
+              <FilterChip
+                conjunction={filter.tags.length > 0 ? "or" : undefined}
+                label="Untagged"
+                italic
+                onRemove={() =>
+                  updateFilter((f) => ({ ...f, includeUntagged: false }))
+                }
+              />
+            )}
+          </ul>
+          {images !== undefined && (
+            <span
+              aria-label={`Showing ${filteredImages.length} of ${images.length} images`}
+              className={clsx("shrink-0", "text-sm", "tabular-nums", "opacity-70")}
+            >
+              {filteredImages.length} / {images.length}
+            </span>
+          )}
+          {isFiltering(filter) && (
+            <button
+              className={clsx("btn", "btn-ghost", "btn-sm", "shrink-0")}
+              onClick={() => updateFilter(() => NO_FILTER)}
+            >
+              Clear
+            </button>
+          )}
+          <button
+            className={clsx("btn", "btn-ghost", "btn-sm", "shrink-0")}
+            disabled={!selection.canStart}
+            onClick={selection.start}
+          >
+            Select
+          </button>
+        </>
       )}
     </header>
   );
