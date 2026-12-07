@@ -89,6 +89,9 @@ beforeEach(() => {
   addImage("video.mp4", 2_000);
   fs.writeFileSync(path.join(picturesDir, "ignored.txt"), "");
   fs.writeFileSync(path.join(baseDir, "secret.png"), PNG);
+  // Entries with an image extension that are not images.
+  fs.mkdirSync(path.join(picturesDir, "dir.png"));
+  fs.symlinkSync(path.join(baseDir, "secret.png"), path.join(picturesDir, "link.png"));
 });
 
 afterAll(() => {
@@ -143,12 +146,15 @@ describe("GET /api/images/[filename]", () => {
     expect(res.headers.get("Cache-Control")).toBe("private, max-age=300");
   });
 
-  test("does not serve files outside the pictures directory", async () => {
-    const res = await image.GET(request("/api/images/x", "GET"), {
-      params: { filename: "../secret.png" },
-    });
-    expect(res.status).toBe(404);
-  });
+  test.each([["../secret.png"], ["link.png"], ["dir.png"]])(
+    "does not serve %s, which is not a file in the pictures directory",
+    async (filename) => {
+      const res = await image.GET(request("/api/images/x", "GET"), {
+        params: { filename },
+      });
+      expect(res.status).toBe(404);
+    }
+  );
 });
 
 describe("PATCH /api/images/metadata", () => {
@@ -189,7 +195,7 @@ describe("PATCH /api/images/metadata", () => {
     expect(typeof (await res.json()).error).toBe("string");
   });
 
-  test.each([["missing.png"], ["../secret.png"], ["ignored.txt"]])(
+  test.each([["missing.png"], ["../secret.png"], ["ignored.txt"], ["dir.png"], ["link.png"]])(
     "rejects the whole update when %s is not an image",
     async (missing) => {
       await patchMetadata({ filenames: ["old.png"], tags: { add: ["Before"] } });
@@ -320,6 +326,12 @@ describe("DELETE /api/images/[filename]", () => {
     expect(res.status).toBe(404);
     expect(fs.existsSync(path.join(baseDir, "secret.png"))).toBe(true);
     expect(metadataRows().images).toHaveLength(1);
+  });
+
+  test.each([["link.png"], ["dir.png"]])("does not delete %s, which is not an image", async (filename) => {
+    expect((await deleteImage(filename)).status).toBe(404);
+    expect(fs.lstatSync(path.join(picturesDir, filename))).toBeDefined();
+    expect(fs.existsSync(path.join(baseDir, "secret.png"))).toBe(true);
   });
 
   test("reports a deleted image even when metadata cleanup fails, and cleans up on retry", async () => {

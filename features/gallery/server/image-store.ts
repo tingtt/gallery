@@ -23,9 +23,9 @@ interface Size {
 }
 
 /**
- * The image files of the gallery: the files with a supported extension
- * directly inside `directory`. A filename that could name anything else is
- * treated as a missing image.
+ * The image files of the gallery: the regular files with a supported
+ * extension directly inside `directory`. Directories, symbolic links and
+ * anything a filename could name elsewhere are treated as missing images.
  *
  * Modification times and sizes are cached per filename until the image is
  * deleted through this store.
@@ -46,16 +46,14 @@ export class ImageStore {
 
   filenames(): string[] {
     return fs
-      .readdirSync(this.directory)
-      .filter((filename) => this.pathOf(filename) !== undefined);
+      .readdirSync(this.directory, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && this.pathOf(entry.name) !== undefined)
+      .map((entry) => entry.name);
   }
 
   has(filename: string): boolean {
     const filePath = this.pathOf(filename);
-    return (
-      filePath !== undefined &&
-      fs.statSync(filePath, { throwIfNoEntry: false })?.isFile() === true
-    );
+    return filePath !== undefined && isRegularFile(filePath);
   }
 
   /** Returns `undefined` when the image does not exist. */
@@ -64,16 +62,30 @@ export class ImageStore {
     if (filePath === undefined) {
       return undefined;
     }
+    let fd: number;
     try {
-      return {
-        content: fs.readFileSync(filePath),
-        contentType: CONTENT_TYPES[path.extname(filename)],
-      };
+      // Checks the opened file itself, so that it cannot be replaced between
+      // the check and the read. O_NONBLOCK keeps a FIFO from blocking open().
+      fd = fs.openSync(
+        filePath,
+        fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK
+      );
     } catch (error) {
       if (isMissingFile(error)) {
         return undefined;
       }
       throw error;
+    }
+    try {
+      if (!fs.fstatSync(fd).isFile()) {
+        return undefined;
+      }
+      return {
+        content: fs.readFileSync(fd),
+        contentType: CONTENT_TYPES[path.extname(filename)],
+      };
+    } finally {
+      fs.closeSync(fd);
     }
   }
 
@@ -84,7 +96,12 @@ export class ImageStore {
       return "not-found";
     }
     try {
-      fs.rmSync(filePath);
+      if (!isRegularFile(filePath)) {
+        return "not-found";
+      }
+      // Unlinking never follows a symbolic link, even if one replaces the
+      // file after the check.
+      fs.unlinkSync(filePath);
       return "deleted";
     } catch (error) {
       if (isMissingFile(error)) {
@@ -139,8 +156,15 @@ export class ImageStore {
   }
 }
 
+/** Whether `filePath` itself, not what it links to, is a regular file. */
+const isRegularFile = (filePath: string) =>
+  fs.lstatSync(filePath, { throwIfNoEntry: false })?.isFile() === true;
+
+/** ELOOP: `filePath` is a symbolic link, refused by O_NOFOLLOW. */
 const isMissingFile = (error: unknown) =>
-  (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+  ["ENOENT", "ELOOP"].includes(
+    (error as NodeJS.ErrnoException | undefined)?.code ?? ""
+  );
 
 const SHARED_STORE = Symbol.for("tingtt.gallery.image-store");
 
