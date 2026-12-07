@@ -26,6 +26,10 @@ export default function GalleryToolbar(): JSX.Element {
         ? f.tags.filter((t) => t != tag)
         : [...f.tags, tag],
     }));
+  // Removing is not toggling: repeated before the URL shows the first one, it
+  // still leaves the tag out.
+  const removeTag = (tag: string) =>
+    updateFilter((f) => ({ ...f, tags: f.tags.filter((t) => t != tag) }));
 
   return (
     <header
@@ -77,7 +81,7 @@ export default function GalleryToolbar(): JSX.Element {
             key={tag}
             conjunction={i > 0 ? filter.tagMatch : undefined}
             label={tag}
-            onRemove={() => toggleTag(tag)}
+            onRemove={() => removeTag(tag)}
           />
         ))}
         {filter.includeUntagged && (
