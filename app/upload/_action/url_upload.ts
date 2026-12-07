@@ -3,7 +3,7 @@
 import { v4 as uuidv4 } from "uuid";
 import fs from "fs";
 import path from "path";
-import env from "@/constants/env";
+import { picturesDirectory } from "@/features/gallery/server/image-store";
 
 export default async function UploadWithURL(formData: FormData) {
   try {
@@ -29,11 +29,7 @@ export default async function UploadWithURL(formData: FormData) {
     // Generate a unique filename using UUID
     const fileName = `${uuidv4()}.${extension}`;
     console.log(`New image: ${fileName}`);
-    const filePath = path.join(
-      env.PERSISTENT_DATA_BASEDIR,
-      "Pictures",
-      fileName
-    ); // Adjust the directory as needed
+    const filePath = path.join(picturesDirectory(), fileName);
 
     // Create a write stream to save the file
     const fileStream = fs.createWriteStream(filePath);

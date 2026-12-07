@@ -184,6 +184,18 @@ const isMissingFile = (error: unknown) =>
     (error as NodeJS.ErrnoException | undefined)?.code ?? ""
   );
 
+/**
+ * The persistent `Pictures` directory, created with its parents when missing,
+ * such as on a fresh volume. Existing contents are left as they are.
+ *
+ * Throws when the directory cannot be created.
+ */
+export function picturesDirectory(): string {
+  const directory = path.join(env.PERSISTENT_DATA_BASEDIR, "Pictures");
+  fs.mkdirSync(directory, { recursive: true });
+  return directory;
+}
+
 const SHARED_STORE = Symbol.for("tingtt.gallery.image-store");
 
 /**
@@ -194,7 +206,5 @@ const SHARED_STORE = Symbol.for("tingtt.gallery.image-store");
  */
 export function galleryImageStore(): ImageStore {
   const registry = globalThis as { [SHARED_STORE]?: ImageStore };
-  return (registry[SHARED_STORE] ??= new ImageStore(
-    path.join(env.PERSISTENT_DATA_BASEDIR, "Pictures")
-  ));
+  return (registry[SHARED_STORE] ??= new ImageStore(picturesDirectory()));
 }
